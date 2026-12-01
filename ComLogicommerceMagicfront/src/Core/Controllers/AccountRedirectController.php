@@ -8,11 +8,10 @@ use FWK\Core\Controllers\BaseHtmlController;
 use FWK\Core\Resources\Response;
 use FWK\Core\Resources\RoutePaths;
 use FWK\Enums\RouteType;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\CompanyAccountUrl;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\OrderDetailUrl;
 use Plugins\ComLogicommerceMagicfront\Dtos\Common\PluginProperties;
-use Plugins\ComLogicommerceMagicfront\Dtos\Content\PageDocument;
 use Plugins\ComLogicommerceMagicfront\Enums\AccountRedirectRoutes;
-use Plugins\ComLogicommerceMagicfront\Enums\SpecialPagePId;
 use SDK\Core\Resources\BatchRequests;
 use SDK\Dtos\Common\Route;
 
@@ -22,7 +21,8 @@ use SDK\Dtos\Common\Route;
  * single MFF account page. Each such route 302-redirects to `/accounts/used?mfPanel=<section>` (the
  * matching {@see AccountRedirectRoutes::PANEL} value; empty = landing, no panel). The address of ONE order goes to
  * `?mfPanel=orderDetail&mfOrderId=<id>` when the published page has that section, and to the orders list otherwise
- * ({@see OrderDetailUrl}).
+ * ({@see OrderDetailUrl}). The orders of a division (`/accounts/<id>/orders`, the «orders» of LogiCommerce's company
+ * structure) keep that division as `id` (#5243), as LogiCommerce's own orders page reads its route id.
  *
  * The concrete per-route subclasses (`Controllers/User/*`, `Controllers/Account/*`) are empty — they
  * exist only so {@see \FWK\Core\Controllers\ControllersFactory} resolves the class in the plugin
@@ -30,7 +30,9 @@ use SDK\Dtos\Common\Route;
  * batch/render work happens: {@see Response::redirect()} sends the Location header and ends the request.
  * The gate ({@see \Plugins\ComLogicommerceMagicfront\Dtos\Common\PluginProperties::getControllerOverridePages()})
  * only routes here when `mff_USER_AREA` is published, so producción keeps the native account pages
- * until the MagicFront account page exists.
+ * until the MagicFront account page exists, and only when that page has the section the route lands on
+ * ({@see \Plugins\ComLogicommerceMagicfront\Core\Resources\AccountPanelUrl}, D7-a): this controller cannot hand the
+ * route back to LogiCommerce's, so the gate is the only place that decides it.
  *
  * @package Plugins\ComLogicommerceMagicfront\Core\Controllers
  */
@@ -41,23 +43,13 @@ abstract class AccountRedirectController extends BaseHtmlController {
         $panel = AccountRedirectRoutes::PANEL[$route->getType()] ?? null;
         $url = RoutePaths::getPath(RouteType::ACCOUNT);
         if (in_array($route->getType(), AccountRedirectRoutes::ORDER, true)) {
-            $url .= '?' . OrderDetailUrl::panelQuery((int) $route->getId(), self::accountSections());
+            $url .= '?' . OrderDetailUrl::panelQuery((int) $route->getId(), PluginProperties::publishedAccountSections());
+        } elseif ($route->getType() === RouteType::ACCOUNT_ORDERS) {
+            $url .= '?' . CompanyAccountUrl::panelQuery(CompanyAccountUrl::ORDERS, (string) $route->getId());
         } elseif ($panel !== null && $panel !== '') {
             $url .= '?mfPanel=' . rawurlencode($panel);
         }
         Response::redirect($url);
-    }
-
-    /**
-     * The sections of the published account page (`content.accountSections`, #4504), or null when it does not say
-     * (published before the list existed, or not readable): then the order goes to the list, as before. Only the
-     * address of an order asks, and the page is the one the takeover gate already brought in this request.
-     *
-     * @return string[]|null
-     */
-    private static function accountSections(): ?array {
-        $page = PluginProperties::loadSpecialPage(SpecialPagePId::ACCOUNT);
-        return PageDocument::fromJson($page?->getLanguage()?->getPageContent())?->accountSections();
     }
 
     // Never executed — the constructor redirects and ends the request before any of these run.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Plugins\ComLogicommerceMagicfront\Dtos\Chrome;
 
+use Plugins\ComLogicommerceMagicfront\Dtos\Content\PublishedBlob;
 use Plugins\ComLogicommerceMagicfront\Dtos\Widgets\WidgetInstanceCollection;
 use Plugins\ComLogicommerceMagicfront\Dtos\Widgets\WidgetTemplate;
 use Plugins\ComLogicommerceMagicfront\Dtos\Widgets\WidgetTemplateCollection;
@@ -42,10 +43,11 @@ class ChromeDocument extends Element {
     }
 
     /**
-     * Hydrate from a page's pageContent JSON. Returns null when absent or not a MagicFront blob
+     * Hydrate from a page's pageContent, plain or compressed ({@see PublishedBlob}). Returns null when absent or not a MagicFront blob
      * (no `content` object), so the caller falls back to the theme's own header / footer.
      */
     public static function fromJson(?string $blob): ?self {
+        $blob = PublishedBlob::json($blob);
         if ($blob === null || $blob === '') {
             return null;
         }

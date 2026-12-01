@@ -5,11 +5,12 @@ declare(strict_types=1);
 namespace Plugins\ComLogicommerceMagicfront\Core\Resources;
 
 use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontPageType;
+use Plugins\ComLogicommerceMagicfront\Enums\ServiceData;
 
 /**
  * MagicFront's sample checkout (`GET /samples/checkout`) painted on a BASKET or CHECKOUT page in the editor, in place of
- * the visitor's own session: the view models the checkout widgets read (`page.checkoutBasket`, `page.basketContent`,
- * `page.checkoutPayments`…) and the session basket (`shared.session.basket`), already in the shape the storefront
+ * the visitor's own session: the view models the checkout widgets read (`page.service.checkoutBasket`,
+ * `page.service.checkoutPayments`…, `page.checkout`) and the session basket (`shared.session.basket`), already in the shape the storefront
  * serializes them. The widgets read the same keys in the shop and in the canvas, so they keep ONE code path.
  *
  * @package Plugins\ComLogicommerceMagicfront\Core\Resources
@@ -17,9 +18,19 @@ use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontPageType;
 final class CheckoutSample {
 
     /** The `page.*` keys the sample may set; anything else in the file is ignored. */
-    private const PAGE_KEYS = [
-        'checkout', 'checkoutBasket', 'checkoutWarnings', 'checkoutPlaceOrder', 'checkoutPayments',
-        'checkoutShippings', 'checkoutLinkeds', 'checkoutSelectableGifts', 'saveForLaterRows', 'rewardPoints', 'customTags',
+    private const PAGE_KEYS = ['checkout', 'confirmOrder'];
+
+    /** The `page.service.*` keys the sample may set, in place of the store's API. */
+    private const SERVICE_KEYS = [
+        ServiceData::CHECKOUT_BASKET,
+        ServiceData::CHECKOUT_WARNINGS,
+        ServiceData::CHECKOUT_PLACE_ORDER,
+        ServiceData::CHECKOUT_PAYMENTS,
+        ServiceData::CHECKOUT_SHIPPINGS,
+        ServiceData::CHECKOUT_LINKEDS,
+        ServiceData::CHECKOUT_SELECTABLE_GIFTS,
+        ServiceData::SAVE_FOR_LATER,
+        ServiceData::REWARD_POINTS,
     ];
 
     /** The `shared.session.*` keys the sample replaces. */
@@ -50,6 +61,15 @@ final class CheckoutSample {
             if (is_array($page[$key] ?? null)) {
                 $assignments['set' . ucfirst($key)] = $page[$key];
             }
+        }
+        $service = [];
+        foreach (self::SERVICE_KEYS as $key) {
+            if (is_array($page['service'][$key] ?? null)) {
+                $service[$key] = $page['service'][$key];
+            }
+        }
+        if ($service !== []) {
+            $assignments['addService'] = $service;
         }
         return $assignments;
     }

@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace Plugins\ComLogicommerceMagicfront\Enums;
 
 use FWK\Enums\RouteType;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\CompanyAccountUrl;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\GuestAccountUrl;
 use SDK\Core\Enums\Enum;
 
 /**
  * Native account/user PAGE route types that the MagicFront account takeover folds into the single
  * account page: when `mff_USER_AREA` is published, each of these routes 302-redirects to
- * `/accounts/used?mfPanel=<section>` (empty section = the landing, no panel). Only display/panel
- * routes are listed — functional flows (oauth callback, email verify, complete-account, lost/anonymous
- * password reset, newsletter unsubscribe) and routes with no MFF panel (policies/wishlist/welcome/…)
- * are intentionally absent so they keep running their native controller.
+ * `/accounts/used?mfPanel=<section>` (empty section = the landing, no panel), as long as the published page has that
+ * section (D7-a, {@see \Plugins\ComLogicommerceMagicfront\Core\Resources\AccountPanelUrl}). Only display/panel
+ * routes are listed — functional flows (oauth callback, complete-account, newsletter unsubscribe) and routes
+ * with no MFF panel (policies/wishlist/welcome/…) are intentionally absent so they keep running their native
+ * controller. The pages of a visitor who has not signed in (lost password, new password, verify the e-mail) are
+ * apart, in {@see self::GUEST}, and so are the company pages, in {@see self::COMPANY}: they go to the account page only
+ * on their own conditions.
  *
  * Consumed by {@see \Plugins\ComLogicommerceMagicfront\Core\Controllers\AccountRedirectController}
  * (reads the panel by the request's route type) and by
@@ -66,6 +71,17 @@ abstract class AccountRedirectRoutes extends Enum {
         RouteType::ACCOUNT_CREATE => 'register',
     ];
 
+    /**
+     * The store's sign-in and create-account pages => the account page section that paints them. They stay in
+     * {@see self::PANEL}: with a session they go to the account page as always. Without one, only when the published
+     * page can paint that form ({@see GuestAccountUrl::accessTakenOver()}, #9892); otherwise LogiCommerce serves them.
+     */
+    public const ACCESS = [
+        RouteType::USER => GuestAccountUrl::LOGIN,
+        RouteType::USER_CREATE_ACCOUNT => GuestAccountUrl::REGISTER,
+        RouteType::ACCOUNT_CREATE => GuestAccountUrl::REGISTER,
+    ];
+
     /** @return string[] the route types folded into the MFF account page. */
     /**
      * The store's address of ONE order. It goes to the order detail section when the published account page has it,
@@ -74,7 +90,47 @@ abstract class AccountRedirectRoutes extends Enum {
      */
     public const ORDER = [RouteType::USER_ORDER, RouteType::ACCOUNT_ORDER];
 
+    /**
+     * The store's pages of a visitor who has not signed in => the account page section that paints them (E22 phase 8,
+     * #4509). Unlike {@see self::PANEL}, they go there only without a session and only when the published account page
+     * has that section ({@see GuestAccountUrl::section()}); otherwise LogiCommerce keeps serving them, as before.
+     */
+    public const GUEST = [
+        RouteType::USER_LOST_PASSWORD => GuestAccountUrl::LOST_PASSWORD,
+        RouteType::REGISTERED_USER_LOST_PASSWORD => GuestAccountUrl::LOST_PASSWORD,
+        RouteType::CHANGE_PASSWORD_ANONYMOUS => GuestAccountUrl::NEW_PASSWORD,
+        RouteType::USER_VERIFY_ACCOUNT => GuestAccountUrl::VERIFY_ACCOUNT,
+        RouteType::ACCOUNT_VERIFY => GuestAccountUrl::VERIFY_ACCOUNT,
+    ];
+
+    /**
+     * The store's company pages => the account page section that paints them (E22 phase 9, #4510). Like
+     * {@see self::GUEST}, they go there only when the published account page has that section
+     * ({@see CompanyAccountUrl::section()}); otherwise LogiCommerce keeps serving them, as before.
+     */
+    public const COMPANY = [
+        RouteType::ACCOUNT_REGISTERED_USERS => CompanyAccountUrl::EMPLOYEES,
+        RouteType::ACCOUNT_COMPANY_ROLES => CompanyAccountUrl::COMPANY_ROLES,
+        RouteType::ACCOUNT_COMPANY_STRUCTURE => CompanyAccountUrl::COMPANY_STRUCTURE,
+        RouteType::USED_ACCOUNT_SWITCH => CompanyAccountUrl::USED_ACCOUNT_SWITCH,
+    ];
+
     public static function types(): array {
         return array_keys(self::PANEL);
+    }
+
+    /** @return string[] the store's pages of a visitor who has not signed in ({@see self::GUEST}). */
+    public static function guestTypes(): array {
+        return array_keys(self::GUEST);
+    }
+
+    /** @return string[] the store's company pages ({@see self::COMPANY}). */
+    public static function companyTypes(): array {
+        return array_keys(self::COMPANY);
+    }
+
+    /** @return string[] the pages that go to the account page only on their own conditions: GUEST and COMPANY. */
+    public static function conditionalTypes(): array {
+        return array_merge(self::guestTypes(), self::companyTypes());
     }
 }

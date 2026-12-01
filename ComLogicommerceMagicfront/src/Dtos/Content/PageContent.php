@@ -27,6 +27,9 @@ class PageContent extends Element {
     /** @var string[]|null */
     protected ?array $accountSections = null;
 
+    /** Whether the account page has nothing to show a signed-in shopper ({@see self::setAccountSignedInEmpty()}). */
+    protected bool $accountSignedInEmpty = false;
+
     protected function setWidgets(array $widgets): void {
         $this->widgets = new WidgetInstanceCollection(['items' => $widgets]);
     }
@@ -59,5 +62,20 @@ class PageContent extends Element {
     /** @return string[]|null */
     public function getAccountSections(): ?array {
         return $this->accountSections;
+    }
+
+    /**
+     * `content.accountSignedInEmpty` of a published account page (decision 11 of cuenta-como-pagina, 23-11-2026): `true` when
+     * its «Con sesión» face is the account menu with no entry, so it has nothing to show a signed-in shopper. Only `true`
+     * means it: anything else, or a blob without it, reads false (as before).
+     *
+     * @param mixed $empty
+     */
+    protected function setAccountSignedInEmpty($empty): void {
+        $this->accountSignedInEmpty = $empty === true;
+    }
+
+    public function isAccountSignedInEmpty(): bool {
+        return $this->accountSignedInEmpty;
     }
 }

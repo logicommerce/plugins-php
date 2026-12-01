@@ -1,0 +1,5 @@
+{#- Confirm order route (RouteType::CHECKOUT_CONFIRM_ORDER) — MagicFront flow: render the mff_CHECKOUT widget blob (its
+    «Order confirmed» page, page.checkoutScreen) via the shared page-content template, like Checkout. Its presence is what
+    makes TwigLoader use the MagicFront body instead of the native Content/Checkout/ConfirmOrder default.
+    getPath('CHECKOUT_CONFIRM_ORDER') = 'Checkout\ConfirmOrder'. Passthrough only. -#}
+{%- extends 'overrideContent/_shared/mff-page-content.html.twig' -%}

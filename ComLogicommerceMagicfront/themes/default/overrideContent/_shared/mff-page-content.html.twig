@@ -6,7 +6,8 @@
 
 {%- block headContent -%}
     {{ parent() }}
-    {%- if mffShowAssets|default(false) and mffCustomCss|default('')|length -%}
+    {#- A sheet of the editor's canvas view ships its widget CSS too (MagicfrontTrait): painted styled from the start. -#}
+    {%- if (mffShowAssets|default(false) or mff_isSheetMode()) and mffCustomCss|default('')|length -%}
         <style id="mff-custom-css">{{ mffCustomCss|raw }}</style>
     {%- endif -%}
 {%- endblock headContent -%}

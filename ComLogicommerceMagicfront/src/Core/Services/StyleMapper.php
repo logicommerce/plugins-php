@@ -40,9 +40,11 @@ class StyleMapper {
 
         foreach ($styleValues as $style) {
             // styleTagPId / styleId is schema polymorphism — API sends one of the two.
-            // `unit` is genuinely optional (not every style has a unit).
-            $pid   = $style['styleTagPId'] ?? $style['styleId'];
-            $value = self::normalizeValue($style['value']);
+            // `unit` is genuinely optional (not every style has a unit), and so is `value`: a style declared
+            // without a factory value arrives with no `value` key and declares nothing (it used to raise
+            // «Undefined array key "value"» once per style and page).
+            $pid   = $style['styleTagPId'] ?? $style['styleId'] ?? null;
+            $value = self::normalizeValue($style['value'] ?? null);
             $unit  = $style['unit'] ?? '';
 
             if (empty($pid) || $value === null || $value === '') {

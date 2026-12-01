@@ -1,0 +1,164 @@
+/*
+ * A sheet of the editor's canvas view (RenderMode::isSheetMode(), `mfSheet=1`): the page drawn whole on a board, as one
+ * frame among many. What web design tools with a canvas do (Webflow's designer, Framer):
+ *
+ * 1. `vh` counts against a DESKTOP SCREEN (900 px), not against the frame. The editor makes the frame as tall as the
+ *    page, so a slider at 80vh would grow with it and the page would never stop growing. Every `vh` in the page's own
+ *    stylesheets and inline styles becomes pixels of that screen, and so does what arrives later. Stylesheets of
+ *    another origin cannot be read and keep theirs.
+ * 2. The page TELLS the editor how tall it is: the editor is another origin and cannot look inside. It measures the
+ *    content (fixed layers, such as panels, do not count), and posts it again whenever it changes (images loading,
+ *    a slider starting). Only a number leaves the page.
+ *
+ * In the sheet's PREVIEW (the editor's play button, `mff_preview=1`) the sheet is a browser window instead: as tall as
+ * the screen, the page scrolls inside it and runs (animations, videos). Then `vh` stays the real one, the wheel is the
+ * page's and nothing goes to the board (it stays still until the preview ends); the zoom gestures (Ctrl + wheel, the
+ * trackpad pinch) are only stopped, so the browser never zooms the editor. The page says it is ready instead of telling
+ * its height.
+ *
+ * The store minifies its HTML and joins the lines: NO line comments here, they would swallow the rest of the script.
+ */
+(function () {
+    if (window.parent === window) return;
+    var SCREEN_HEIGHT = 900;
+    var VH = /(-?\d*\.?\d+)(?:s|d|l)?vh\b/g;
+    function toScreen(text) {
+        return text.replace(VH, function (_, n) { return (parseFloat(n) * SCREEN_HEIGHT / 100) + 'px'; });
+    }
+    function fixRules(rules) {
+        for (var i = 0; i < rules.length; i++) {
+            var rule = rules[i];
+            if (rule.style && rule.style.cssText.indexOf('vh') !== -1) rule.style.cssText = toScreen(rule.style.cssText);
+            if (rule.cssRules) fixRules(rule.cssRules);
+        }
+    }
+    function fixStyles() {
+        if (playing) return;
+        for (var i = 0; i < document.styleSheets.length; i++) {
+            var rules = null;
+            try { rules = document.styleSheets[i].cssRules; } catch (e) { rules = null; }
+            if (rules) fixRules(rules);
+        }
+        var inline = document.querySelectorAll('[style*="vh"]');
+        for (var j = 0; j < inline.length; j++) inline[j].setAttribute('style', toScreen(inline[j].getAttribute('style')));
+    }
+
+    /* 3. The sheet is a frame to look at and edit, not a page running: animations, transitions, autoplaying carousels
+          and videos stay still. A page busy animating keeps its process busy, and the board re-paints it slowly (blurry
+          for seconds) after every zoom. Except in the sheet's preview (the editor's play button, `mff_preview=1`): that
+          is the page as a customer sees it, and there it runs. */
+    var playing = /[?&]mff_preview=1(?:&|$)/.test(window.location.search);
+    if (!playing) {
+        var still = document.createElement('style');
+        still.textContent = '*,*::before,*::after{animation-play-state:paused!important;transition:none!important;scroll-behavior:auto!important}';
+        document.documentElement.appendChild(still);
+    }
+    function rest() {
+        if (playing) return;
+        var videos = document.querySelectorAll('video');
+        for (var i = 0; i < videos.length; i++) { videos[i].autoplay = false; videos[i].pause(); }
+        var swipers = document.querySelectorAll('.swiper, .swiper-container');
+        for (var j = 0; j < swipers.length; j++) {
+            var swiper = swipers[j].swiper;
+            if (swiper && swiper.autoplay && swiper.autoplay.stop) swiper.autoplay.stop();
+        }
+    }
+
+    /* 4. The wheel belongs to the board, as in Figma: inside the focused sheet the wheel and the trackpad pinch are
+          stopped (the page does not scroll and the browser never zooms the whole editor) and handed to the board, which
+          moves or zooms as it does everywhere else. */
+    window.addEventListener('wheel', function (e) {
+        if (playing) {
+            if (e.ctrlKey || e.metaKey) e.preventDefault();
+            return;
+        }
+        e.preventDefault();
+        window.parent.postMessage({
+            source: 'mff-sheet', type: 'wheel', deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode,
+            ctrlKey: e.ctrlKey || e.metaKey, clientX: e.clientX, clientY: e.clientY
+        }, '*');
+    }, { capture: true, passive: false });
+
+    var lastHeight = 0;
+    /* The first height goes out once the page has loaded (images included): measured before, it was short and then
+       grew, and the sheet shrank and grew in front of the merchant. After that, only once the height has been still for
+       a moment, not on every change. */
+    var loaded = false;
+    var settleTimer = 0;
+    function contentHeight() {
+        var bottom = 0;
+        var children = document.body ? document.body.children : [];
+        for (var i = 0; i < children.length; i++) {
+            var style = getComputedStyle(children[i]);
+            if (style.position === 'fixed' || style.display === 'none') continue;
+            bottom = Math.max(bottom, children[i].getBoundingClientRect().bottom + window.scrollY);
+        }
+        return Math.ceil(bottom);
+    }
+    var announced = false;
+    function report() {
+        if (!loaded) return;
+        if (playing) {
+            if (!announced) {
+                announced = true;
+                window.parent.postMessage({ source: 'mff-sheet', type: 'ready' }, '*');
+            }
+            return;
+        }
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(function () {
+            var height = contentHeight();
+            if (height > 0 && Math.abs(height - lastHeight) >= 2) {
+                lastHeight = height;
+                window.parent.postMessage({ source: 'mff-sheet', type: 'height', height: height }, '*');
+            }
+        }, 300);
+    }
+
+    var pending = false;
+    var stylesDirty = true;
+    function update() {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(function () {
+            pending = false;
+            if (stylesDirty) {
+                stylesDirty = false;
+                fixStyles();
+                rest();
+            }
+            report();
+        });
+    }
+    /* What a carousel animates (its `style`, frame after frame) is only measured again; the stylesheets are walked
+       again only when new CSS arrives or a `style` with `vh`. */
+    function onMutations(mutations) {
+        for (var i = 0; i < mutations.length && !stylesDirty; i++) {
+            var m = mutations[i];
+            if (m.type === 'attributes') {
+                if ((m.target.getAttribute('style') || '').indexOf('vh') !== -1) stylesDirty = true;
+            } else {
+                for (var j = 0; j < m.addedNodes.length; j++) {
+                    var node = m.addedNodes[j];
+                    if (node.nodeType === 1 && (node.tagName === 'STYLE' || node.tagName === 'LINK'
+                        || (node.querySelector && node.querySelector('style, link[rel="stylesheet"], [style*="vh"]')))) {
+                        stylesDirty = true;
+                        break;
+                    }
+                }
+            }
+        }
+        update();
+    }
+    update();
+    /* Runs from the <head>: the body is observed once it exists. */
+    document.addEventListener('DOMContentLoaded', function () {
+        stylesDirty = true;
+        update();
+        /* A page whose `load` never comes (a tracker or a video that keeps it waiting) still tells its height. */
+        setTimeout(function () { if (!loaded) { loaded = true; update(); } }, 2500);
+        if (window.ResizeObserver) new ResizeObserver(update).observe(document.body);
+    });
+    window.addEventListener('load', function () { loaded = true; stylesDirty = true; update(); });
+    new MutationObserver(onMutations).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+})();

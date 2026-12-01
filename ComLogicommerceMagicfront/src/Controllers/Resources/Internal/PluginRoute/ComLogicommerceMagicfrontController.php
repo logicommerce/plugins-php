@@ -8,6 +8,7 @@ use FWK\Core\Controllers\BaseJsonController;
 use FWK\Core\FilterInput\FilterInput;
 use FWK\Core\FilterInput\FilterInputHandler;
 use FWK\Core\Resources\Response;
+use FWK\Core\Resources\Session;
 use FWK\Enums\Parameters;
 use Plugins\ComLogicommerceMagicfront\Enums\FunctionType;
 use Plugins\ComLogicommerceMagicfront\Enums\PreviewPageParam;
@@ -16,7 +17,11 @@ use FWK\Twig\TwigLoader;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\CustomizeCssJsHandler;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\CustomizeDesignStyleHandler;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\CustomizeDesignScriptHandler;
+use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\BlogActionHandler;
+use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\BlogCommentsHandler;
+use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\BlogPickHandler;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\GetWidgetHandler;
+use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\WidgetStreamHandler;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers\WidgetContentHandler;
 use Plugins\ComLogicommerceMagicfront\Core\Interfaces\PluginRouteHandlerInterface;
 use SDK\Core\Dtos\Element;
@@ -52,7 +57,12 @@ class ComLogicommerceMagicfrontController extends BaseJsonController {
             new CustomizeDesignScriptHandler(),
             new CustomizeCssJsHandler(),
             new WidgetContentHandler(),
+            new WidgetStreamHandler(),
             new GetWidgetHandler(),
+            // The blog (E31, #5937): more comments, the post's actions and the editor's list to pick a real one.
+            new BlogCommentsHandler(),
+            new BlogActionHandler(),
+            new BlogPickHandler(),
         ];
     }
 
@@ -95,8 +105,19 @@ class ComLogicommerceMagicfrontController extends BaseJsonController {
             SampleSituationParam::VIEWER  => new FilterInput($noMod),
             SampleSituationParam::ACCOUNT => new FilterInput($noMod),
             SampleSituationParam::LINK    => new FilterInput($noMod),
+            SampleSituationParam::LICENSES => new FilterInput($noMod),
+            SampleSituationParam::ORDER   => new FilterInput($noMod),
             SampleSituationParam::AUTH    => new FilterInput($noMod),
             SampleSituationParam::BASKET  => new FilterInput($noMod),
+            // The blog's simulator (E31, #5937).
+            SampleSituationParam::BLOG_IMAGES        => new FilterInput($noMod),
+            SampleSituationParam::BLOG_POSTS         => new FilterInput($noMod),
+            SampleSituationParam::BLOG_COMMENTS      => new FilterInput($noMod),
+            SampleSituationParam::BLOG_SEARCH        => new FilterInput($noMod),
+            SampleSituationParam::BLOG_COMMENTS_MODE => new FilterInput($noMod),
+            // The editor's list to pick a real post, category, tag or author: its search and page size.
+            Parameters::Q         => new FilterInput($noMod),
+            Parameters::PER_PAGE  => new FilterInput($noMod),
             // `getWidgets`: the comma-separated ids of the widgets to render in one request.
             FunctionType::WIDGET_IDS_PARAM => new FilterInput($noMod),
             // `widgetContent`: the chrome kind whose published document holds the widget (the basket panel's pieces).
@@ -138,6 +159,11 @@ class ComLogicommerceMagicfrontController extends BaseJsonController {
 
     public function getControllerRoute(): Route {
         return $this->getRoute();
+    }
+
+    /** The visitor's session, for the handlers that check who may act (the blog's comments). */
+    public function getControllerSession(): ?Session {
+        return $this->getSession();
     }
 
     public function addWidgetTwigBaseFunctions(TwigLoader $twig): void {

@@ -214,7 +214,9 @@ class WidgetsService extends Service {
         foreach ($types as $type) {
             $paths[$type] = $this->replaceWildcards(Resource::GET_WIDGET_TEMPLATE_BY_ID, ['id' => $type]);
         }
-        $fetched = count($paths) > 1 && !$this->cacheableGet(Resource::WIDGET_TEMPLATES_BASE) ? $this->getAll($paths) : [];
+        $fetched = count($paths) > 1 && self::parallelReadsAvailable() && !$this->cacheableGet(Resource::WIDGET_TEMPLATES_BASE)
+            ? $this->getAll($paths)
+            : [];
         $templates = [];
         foreach ($paths as $type => $path) {
             $template = isset($fetched[$type])
@@ -225,6 +227,23 @@ class WidgetsService extends Service {
             }
         }
         return $templates;
+    }
+
+    /**
+     * Whether this PHP can send the reads at the same time. The production stores run with the `curl_multi_*` functions
+     * in `disable_functions` (a disabled function does not exist for `function_exists`), and calling them there was a
+     * fatal error: in November 2026 every canvas of a production store answered 503 «Call to undefined function
+     * curl_multi_exec()» and the editor stayed on «Preparando la vista previa» (the published page and the preview tab,
+     * which read through the cache, were fine). Without them, the templates are
+     * read one by one, as before the parallel read.
+     */
+    private static function parallelReadsAvailable(): bool {
+        foreach (['curl_multi_init', 'curl_multi_add_handle', 'curl_multi_exec', 'curl_multi_select', 'curl_multi_getcontent', 'curl_multi_remove_handle', 'curl_multi_close'] as $function) {
+            if (!function_exists($function)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -268,7 +287,6 @@ class WidgetsService extends Service {
                 $results[$key] = $data;
             }
             curl_multi_remove_handle($multi, $handle);
-            curl_close($handle);
         }
         curl_multi_close($multi);
         return $results;

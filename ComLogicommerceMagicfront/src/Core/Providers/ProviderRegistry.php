@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Plugins\ComLogicommerceMagicfront\Core\Providers;
 
-use Plugins\ComLogicommerceMagicfront\Core\Resources\RenderMode;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetTypeCollector;
 use Plugins\ComLogicommerceMagicfront\Dtos\Common\BaseShared;
 use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontControllerData;
@@ -29,7 +28,8 @@ class ProviderRegistry {
 
     /**
      * The default provider set, keyed by widget TYPE (not route) so their data attaches wherever the
-     * widget is placed. The account/session group and the basket (basketContent); product/category groups migrate here.
+     * widget is placed. The account/session group, the basket (basketContent) and the blog's «Artículos» (blogListing);
+     * product/category groups migrate here.
      *
      * @return WidgetDataProvider[]
      */
@@ -37,12 +37,15 @@ class ProviderRegistry {
         return [
             new SharedDataProvider(),
             new AccountCustomTagsProvider(),
+            new ServiceDataProvider(),
             new BasketDataProvider(),
+            new BlogArticlesProvider(),
         ];
     }
 
-    public static function attachReferenced(ElementCollection $pages, array $templates): void {
-        $ctx = new ProviderContext(null, null, [], static fn(string $key): mixed => null, null, RenderMode::isCanvasMode(), templates: $templates);
+    /** Runs the providers bound to no widget type for a single widget's render; $canvas is the handler's own. */
+    public static function attachReferenced(ElementCollection $pages, array $templates, bool $canvas): void {
+        $ctx = new ProviderContext(null, null, [], static fn(string $key): mixed => null, null, $canvas, templates: $templates);
         foreach (self::all() as $provider) {
             if ($provider->handledTypes() === [] && $provider->appliesTo($ctx)) {
                 $provider->attach($pages, $ctx);

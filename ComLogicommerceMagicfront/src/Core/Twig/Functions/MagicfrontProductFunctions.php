@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Plugins\ComLogicommerceMagicfront\Core\Twig\Functions;
 
+use Plugins\ComLogicommerceMagicfront\Core\Resources\MagicfrontLogger;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RenderMode;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RequestQuery;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\ContextBuilder;
@@ -57,38 +58,38 @@ class MagicfrontProductFunctions {
     }
 
     /**
-     * Si la tienda tiene activos los avisos de stock: `themeConfiguration.commerce.showStockAlert` del tema del
-     * comercio, la llave con la que el legado decide si pinta el «avísame» (productPageTop, SHOW_STOCK_ALERT). No
-     * vive en el FWK: cada tema declara su propio Commerce, así que un tema sin el getter cuenta como apagado,
-     * igual que su valor por defecto en TcDefaultResponsive. El renderer docker del lienzo no tiene tema: allí
-     * decide sólo la combinación. El simulador de la muestra puede pedir «tienda sin avisos» con
-     * `mffStockAlerts: false` (SampleProductSituation), el único campo de la muestra fuera de la forma del SDK.
+     * Si la ficha puede ofrecer el «avísame»: sí. Dónde sale lo decide LogiCommerce combinación a combinación
+     * (`combinationData.showStockAlert`, de la gestión) y si sale en la ficha, el comerciante al poner o no el bloque del
+     * aviso. El interruptor `commerce.showStockAlert` del tema de la tienda ya no cuenta, tampoco con productStockAlert@1
+     * (decisión del usuario del 15-10, #6971: nada de MagicFront depende de la configuración del tema). Sólo el
+     * simulador de la muestra lo apaga, con «Agotado · sin avisos» (`mffStockAlerts: false`, SampleProductSituation): una
+     * opción agotada para la que LogiCommerce no ofrece el aviso. Es el único campo de la muestra fuera de la forma del
+     * SDK.
      */
     private static function stockAlertsEnabled(mixed $product): bool {
-        if (self::read($product, 'mffStockAlerts') === false) {
-            return false;
-        }
-        if (!class_exists('\\FWK\\Core\\Theme\\Theme')) {
-            return true;
-        }
-        try {
-            $commerce = \FWK\Core\Theme\Theme::getInstance()->getConfiguration()->getCommerce();
-        } catch (\Throwable $e) {
-            return false;
-        }
-        return is_object($commerce) && method_exists($commerce, 'getShowStockAlert')
-            && (bool) $commerce->getShowStockAlert();
+        return self::read($product, 'mffStockAlerts') !== false;
     }
 
     /**
-     * Whether the store shows its prices with taxes, read as LogiCommerce reads it (the commerce's B2C/B2B setting, never
-     * a widget's). Also what the basket panel's pieces get as `shared.basket.mffTaxesIncluded` (SharedDataProvider).
+     * Si la tienda enseña los precios con impuestos: el ajuste de catálogo `showTaxesIncluded` de la gestión de
+     * LogiCommerce (BOB, con ámbito global, país o grupo de cuentas; FOB lo sirve en /settings y el SDK lo lee), nunca
+     * la configuración del tema. MagicFront no depende del tema de la tienda (orden del usuario del 14-10, #6963):
+     * `ViewHelper::getApplicationTaxesIncluded()` del FWK pasa antes por `commerce.showTaxesIncluded` del tema, y un tema
+     * que lo fijara mandaría sobre la gestión. Sin el ajuste, sin impuestos, como el último respaldo del FWK; también con
+     * el SDK cargado y sin tienda arrancada, que deja un Application vacío. Sin el SDK (el renderer docker), con
+     * impuestos. Es también lo que lleva `shared.taxesIncluded`. El getter del SDK está marcado obsoleto, pero el ajuste
+     * sigue vivo en BOB y FOB y es la única vía de la gestión.
      */
     public static function taxesIncluded(): bool {
-        if (class_exists('\FWK\Core\ViewHelpers\ViewHelper') && method_exists('\FWK\Core\ViewHelpers\ViewHelper', 'getApplicationTaxesIncluded')) {
-            return (bool) \FWK\Core\ViewHelpers\ViewHelper::getApplicationTaxesIncluded();
+        if (!class_exists('\\SDK\\Application')) {
+            return true;
         }
-        return true;
+        try {
+            return (bool) \SDK\Application::getInstance()?->getEcommerceSettings()?->getCatalogSettings()
+                ?->getShowTaxesIncluded();
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 
     /**
@@ -318,13 +319,16 @@ class MagicfrontProductFunctions {
             'onRequestDays'   => (int) (self::read($product, 'definition.onRequestDays') ?? 0),
             'previsionDate'   => self::dateText(self::read($product, 'combinationData.stock.previsionDate')),
             'offsetDays'      => (int) (self::read($product, 'combinationData.stock.offsetDays') ?? 0),
-            // El «avísame» exige las dos llaves del legado: que la combinación lo pida (lo calcula la API) Y que
-            // la tienda tenga los avisos de stock activos en su tema. Sin la segunda, LogiCommerce sólo dice
-            // «Sin stock» con la compra desactivada, y la ficha de MagicFront debe decir lo mismo.
+            // El «avísame» sale cuando la combinación lo pide (lo calcula la API de LogiCommerce) y el producto gestiona
+            // stock; el interruptor del tema de la tienda ya no cuenta (#6971). Sólo la muestra del simulador lo puede
+            // apagar (mffStockAlerts).
+            // Lo de gestionar stock (#1507): la API marca el aviso por las 0 unidades de un producto sin gestión de
+            // stock, que se compra sin más; la macro `stock` del FWK no pinta ni el stock ni el botón de aviso si la
+            // tienda o el producto no gestionan stock.
             'showStockAlert'  => (bool) (self::read($product, 'combinationData.showStockAlert') ?? false)
-                                 && $alerts,
-            // La tienda no tiene los avisos de stock activos: el widget del aviso se pinta sin el gancho del motor
-            // de ficha, que de lo contrario lo encendería al cambiar de combinación con el dato de la API.
+                                 && $alerts && $management,
+            // La muestra «Agotado · sin avisos» (mffStockAlerts: false): el widget del aviso se pinta sin el gancho del motor de
+            // ficha, que de lo contrario lo encendería al cambiar de combinación con el dato de la API.
             'alertsOff'       => !$alerts,
             'combinationId'   => (int) (self::read($product, 'combinationData.stock.combinationId') ?? 0),
             'settings'        => $settings,
@@ -609,7 +613,8 @@ class MagicfrontProductFunctions {
      * empty `name` — the widget titles them) LAST, rows in `position` order, a tag with no value at all
      * skipped. `$tags` is `page.productCustomTags`: pId → `{name, controlType}` from the commerce's
      * `GET /customTags?type=PRODUCT` (the DTO of the product carries neither); without it the pId is the
-     * name and the type is empty (plain text).
+     * name and the type is empty (plain text). Each value comes as the catalogue has it: the widget writes a NUMBER
+     * or a DATE for the shopper with `mff_api.number` / `mff_api.date` ({@see specNumber()}, {@see specDate()}).
      */
     public static function specs(mixed $product, ?array $tags = null): array {
         $tags ??= [];
@@ -660,6 +665,51 @@ class MagicfrontProductFunctions {
         $list = array_values($groups);
         usort($list, static fn(array $a, array $b): int => [$a['id'] === 0, $a['position'], $a['id']] <=> [$b['id'] === 0, $b['position'], $b['id']]);
         return $list;
+    }
+
+    /**
+     * `mff_api.number(value)`: a NUMBER of the technical sheet with the decimal separator of the store's regional
+     * language, the one its prices use (#2156). Never grouped nor rounded: see {@see SpecValueFormat::number()}.
+     */
+    public static function specNumber(mixed $value): string {
+        $value = is_scalar($value) ? trim((string) $value) : '';
+        $separator = '.';
+        if (str_contains($value, '.') && class_exists(\NumberFormatter::class)) {
+            try {
+                $symbol = (new \NumberFormatter(self::priceFormat()['locale'], \NumberFormatter::DECIMAL))
+                    ->getSymbol(\NumberFormatter::DECIMAL_SEPARATOR_SYMBOL);
+                $separator = is_string($symbol) && $symbol !== '' ? $symbol : '.';
+            } catch (\Throwable) {
+                // An unknown locale: the point, as the value came.
+            }
+        }
+        return SpecValueFormat::number($value, $separator);
+    }
+
+    /**
+     * `mff_api.date(value)`: a DATE of the technical sheet in the store's own date format (#2156), LogiCommerce's
+     * DateTimeFormatter, which writes the store's other dates (short, in the store). Where there is no FWK (the
+     * preview renderer) or it is not initialized, the short date of the store's regional language. Only an ISO date
+     * is formatted, on its day alone: see {@see SpecValueFormat::date()}.
+     */
+    public static function specDate(mixed $value): string {
+        return SpecValueFormat::date(is_scalar($value) ? trim((string) $value) : '', static function (int $year, int $month, int $day): string {
+            if (class_exists(\FWK\Core\Resources\DateTimeFormatter::class)) {
+                try {
+                    $zone = \FWK\Core\Resources\DateTimeFormatter::getTimezone() ?? new \DateTimeZone('UTC');
+                    $date = (new \DateTime('now', $zone))->setDate($year, $month, $day)->setTime(12, 0);
+                    return (new \FWK\Core\Resources\DateTimeFormatter())->getFormattedDate($date);
+                } catch (\Throwable) {
+                    // Not initialized: the short date below.
+                }
+            }
+            if (!class_exists(\IntlDateFormatter::class)) {
+                return '';
+            }
+            $out = (new \IntlDateFormatter(self::priceFormat()['locale'], \IntlDateFormatter::SHORT, \IntlDateFormatter::NONE, 'UTC'))
+                ->format(gmmktime(12, 0, 0, $month, $day, $year));
+            return is_string($out) ? $out : '';
+        });
     }
 
     /**
@@ -758,16 +808,20 @@ class MagicfrontProductFunctions {
      * storefront and in docker:
      * `{id, productType, live, quantity: {min, max, multiple}, stock: {managed, backorder, units, status,
      * combinationId, sku}, options: [{id, type, required, combinable, values: [id…]}],
-     * combinations: [{id, values: [valueId…], units, sku}]}`.
+     * combinations: [{id, values: [valueId…], units, sku, status}]}`.
      * `live` is true only on the real storefront route (not the canvas / preview, where the product is the
      * sample): there the engine asks LC (`get_product_combination_data`, `basket/add_product`); elsewhere
      * it resolves the combination from `combinations` and never calls anything.
+     * `status` is what LogiCommerce gives that combination ({@see self::combinationStatus()}, the rule its row in the
+     * table of combinations follows), so the button the engine resolves offline says the same as the row (#9036):
+     * its own rule reserved whenever the product bought without stock, where LogiCommerce says UNAVAILABLE.
      */
     public static function buy(mixed $product, bool $live = false): ?array {
         if ($product === null) {
             return null;
         }
         $stock = self::stock($product);
+        $allowReservations = self::allowsReservations($stock);
         $options = [];
         foreach (self::options($product) as $option) {
             $options[] = [
@@ -793,6 +847,7 @@ class MagicfrontProductFunctions {
                 'values' => $values,
                 'units'  => $units,
                 'sku'    => (string) (self::read($combination, 'codes.sku') ?? ''),
+                'status' => self::combinationStatus($product, $combination, $allowReservations),
             ];
         }
         $multiple = max(1, (int) (self::read($product, 'definition.multipleOrderQuantity') ?? 1));
@@ -954,21 +1009,27 @@ class MagicfrontProductFunctions {
 
     /**
      * Una fila por combinación, para la tabla de combinaciones (#1179): `{combinationId: {price, alternative,
-     * tiers: [{from, price}], units, purchasable, label}}`. `[]` sin producto.
+     * tiers: [{from, price}], units, purchasable, label, state, coreStatus}}`. `[]` sin producto.
      *
      * El precio es el del motor de la ficha al elegir esa combinación: el del producto más el recargo de cada
      * uno de sus valores, los dos al tramo por cantidad que toque. Leer sólo el del producto pintaba todas las
      * filas a 299 € cuando el ancho sumaba +50 o +100. `price`/`alternative` son null si el comerciante oculta
      * el precio.
      *
-     * `purchasable` es la regla del resumen de la ficha: sin gestión de stock, con unidades, o sin unidades si se
-     * puede reservar o se sirve bajo pedido. `label` sólo se rellena para la fila sin unidades que aun así se
-     * compra: el tramo de disponibilidad del comerciante para esas unidades y, sin tramo, la etiqueta «Reservar»
-     * de la tienda — lo mismo que dice el resumen.
+     * El estado de cada fila es el que LogiCommerce da a esa combinación (#8859): `coreStatus` (`AVAILABLE`, `RESERVE`
+     * o `UNAVAILABLE`) lo calcula {@see self::combinationStatus()}, la regla del núcleo portada, y de él salen las
+     * claves que ya leen las plantillas publicadas (productCombinations@1 y @2): `purchasable` es «no es
+     * UNAVAILABLE» y `state` dice qué hará el botón de la fila, para que diga desde el principio el texto del
+     * comerciante para ese caso (#1264): `buy`, `reserve` o `unavailable`. `units` es el stock que cuenta el núcleo:
+     * las unidades más las previsiones AVAILABLE y PREVISION, sin las de reserva, que sólo sirven para reservar.
+     * Antes se copiaba la cuadrícula del FWK (cualquier previsión contaba como stock y «reservar» bastaba con que la
+     * tienda admitiera reservas), con el estado de la combinación elegida puesto en las filas sin stock (#6620), y la
+     * fila decía «Reservar» donde el botón de LogiCommerce dice «No disponible».
      *
-     * Sin unidades, cuando la API trae el estado de la combinación elegida (#1232), manda ese estado: se compra sólo
-     * si es `RESERVE`, que es lo que deciden el resumen y el botón de LogiCommerce. La regla daba «Reservar» en todas
-     * las filas de un producto agotado cuyo botón decía «No disponible». Con unidades, la regla se queda.
+     * `label` sólo se rellena para la fila sin unidades que aun así se compra: el tramo de disponibilidad del
+     * comerciante para esas unidades y, sin tramo, la etiqueta «Reservar» de la tienda — lo mismo que dice el
+     * resumen. El bloqueo de stock («ya reservado») no se calcula aquí: LogiCommerce no lo mira al dar el estado y
+     * `LC.BuyProductForm` lo avisa al añadir (`lockedStock`).
      */
     public static function combinationRows(mixed $product): array {
         if ($product === null) {
@@ -979,41 +1040,143 @@ class MagicfrontProductFunctions {
         $shown = $showPrice ? self::pricingOf($product, $taxIncluded ? 'pricesWithTaxes' : 'prices') : null;
         $other = $showPrice ? self::pricingOf($product, $taxIncluded ? 'prices' : 'pricesWithTaxes') : null;
         $stock = self::stock($product);
-        $managed = (bool) ($stock['stockManagement'] ?? false);
-        $withoutStock = (bool) ($stock['withoutStock'] ?? false);
-        $status = (string) ($stock['status'] ?? '');
+        $chosenId = (int) ($stock['combinationId'] ?? 0);
+        $chosenStatus = (string) ($stock['status'] ?? '');
+        $allowReservations = self::allowsReservations($stock);
         $rows = [];
         foreach ((array) (self::read($product, 'combinations') ?? []) as $combination) {
             $values = [];
             foreach ((array) (self::read($combination, 'values') ?? []) as $value) {
                 $values[] = (int) (self::read($value, 'productOptionValueId') ?? 0);
             }
-            $units = 0;
-            foreach ((array) (self::read($combination, 'stocks') ?? []) as $s) {
-                $units += (int) (self::read($s, 'units') ?? 0);
+            $id = (int) (self::read($combination, 'id') ?? 0);
+            $units = self::combinationStock($combination)['units'];
+            $coreStatus = self::combinationStatus($product, $combination, $allowReservations);
+            if ($id !== 0 && $id === $chosenId && $chosenStatus !== '' && $chosenStatus !== $coreStatus) {
+                self::warnStatusMismatch($product, $id, $coreStatus, $chosenStatus);
             }
-            $purchasable = !$managed || $units > 0 || ($status !== '' ? $status === 'RESERVE' : $withoutStock);
+            $purchasable = $coreStatus !== 'UNAVAILABLE';
             $label = '';
+            $availabilityName = '';
             if ($units <= 0 && $purchasable) {
-                $label = (string) (self::availability($product, $units, true)['name'] ?? '');
-                if ($label === '') {
-                    $label = MagicfrontTwigFunctions::label('RESERVE');
-                }
+                $availabilityName = (string) (self::availability($product, $units, true)['name'] ?? '');
+                $label = $availabilityName !== '' ? $availabilityName : MagicfrontTwigFunctions::label('RESERVE');
             }
             $tiers = [];
             foreach ($shown['tiers'] ?? [] as $tier) {
                 $tiers[] = ['from' => $tier['from'], 'price' => self::rowPrice($shown, $values, $tier['from'])];
             }
-            $rows[(string) (int) (self::read($combination, 'id') ?? 0)] = [
+            $rows[(string) $id] = [
                 'price'       => self::rowPrice($shown, $values, 1),
                 'alternative' => self::rowPrice($other, $values, 1),
                 'tiers'       => $tiers,
                 'units'       => $units,
                 'purchasable' => $purchasable,
+                // El tramo de disponibilidad solo, o '' sin tramo, con unidades o sin compra: sin tramo, la v2 pone el
+                // texto del comerciante y no la etiqueta «Reservar» de LogiCommerce (#5790). `label` sigue igual para
+                // productCombinations@1, que está publicada.
+                'availabilityName' => $availabilityName,
                 'label'       => $label,
+                'state'       => match ($coreStatus) {
+                    'AVAILABLE' => 'buy',
+                    'RESERVE'   => 'reserve',
+                    default     => 'unavailable',
+                },
+                'coreStatus'  => $coreStatus,
             ];
         }
         return $rows;
+    }
+
+    /**
+     * Si la tienda admite reservas, para {@see self::combinationStatus()}: lo leen las filas de la tabla y el motor de
+     * la ficha ({@see self::buy()}), que tienen que decir lo mismo. LogiCommerce sólo da RESERVE si la tienda admite
+     * reservas (paso 3 de la regla): si la API lo dice de la elegida, la tienda las admite aunque aquí no se lean sus
+     * ajustes (renderizador de vistas previas, sin SDK) o el simulador de la muestra pida «se reserva» en una tienda
+     * que no reserva.
+     */
+    private static function allowsReservations(array $stock): bool {
+        return (bool) ($stock['settings']['allowReservations'] ?? false) || (string) ($stock['status'] ?? '') === 'RESERVE';
+    }
+
+    /**
+     * El estado que LogiCommerce da a una combinación para una unidad: `AVAILABLE`, `RESERVE` o `UNAVAILABLE`. Es
+     * `ProductAvailabilityCheck::getCurrentStatus` del núcleo (core, catalog/…/arrangers/products/
+     * ProductAvailabilityCheck.java), el mismo que la API devuelve en `combinationData.status` para la combinación
+     * elegida, portado línea a línea para dárselo a cada fila sin una llamada por combinación:
+     *
+     * 1. Sin combinación o sin stocks, con gestión de stock y sin venta bajo pedido: `UNAVAILABLE`.
+     * 2. Con al menos una unidad de stock (unidades más previsiones AVAILABLE y PREVISION), bajo pedido o sin gestión
+     *    de stock: `AVAILABLE`.
+     * 3. Si la tienda admite reservas, `RESERVE` cuando hay al menos una unidad prevista de tipo RESERVE y el modo
+     *    de reserva usa previsiones (`BackorderMode::useBackorderPrevision`: WITH_PREVISION y
+     *    WITH_AND_WITHOUT_PREVISION), o cuando el modo reserva sin límite (`isUnlimitedBackorder`: WITHOUT_PREVISION
+     *    y WITH_AND_WITHOUT_PREVISION).
+     * 4. Si no, `UNAVAILABLE`.
+     *
+     * La definición del producto ya llega de la API con la gestión de stock de la tienda y las licencias aplicadas
+     * (`ProductDefinitionArranger`), así que aquí se lee tal cual, como el núcleo. `allowReservations` es el ajuste
+     * de stock de la tienda en la gestión (StockSettings), nunca del tema.
+     */
+    public static function combinationStatus(mixed $product, mixed $combination, bool $allowReservations): string {
+        $managed = (bool) (self::read($product, 'definition.stockManagement') ?? false);
+        $onRequest = (bool) (self::read($product, 'definition.onRequest') ?? false);
+        $stocks = $combination === null ? [] : (array) (self::read($combination, 'stocks') ?? []);
+        if (!$stocks && $managed && !$onRequest) {
+            return 'UNAVAILABLE';
+        }
+        $stock = self::combinationStock($combination);
+        if ($stock['units'] >= 1 || $onRequest || !$managed) {
+            return 'AVAILABLE';
+        }
+        if ($allowReservations) {
+            $backorder = (string) (self::read($product, 'definition.backorder') ?? 'NONE');
+            $usesPrevision = in_array($backorder, ['WITH_PREVISION', 'WITH_AND_WITHOUT_PREVISION'], true);
+            $unlimited = in_array($backorder, ['WITHOUT_PREVISION', 'WITH_AND_WITHOUT_PREVISION'], true);
+            if (($stock['reserved'] >= 1 && $usesPrevision) || $unlimited) {
+                return 'RESERVE';
+            }
+        }
+        return 'UNAVAILABLE';
+    }
+
+    /**
+     * El stock de una combinación como lo cuenta el núcleo: `units` son las unidades de cada almacén más sus
+     * previsiones AVAILABLE y PREVISION; `reserved`, las previsiones RESERVE, que sólo sirven para reservar. Una
+     * previsión sin tipo es AVAILABLE, lo mismo que `Prevision::getPrevisionType()` del SDK.
+     */
+    private static function combinationStock(mixed $combination): array {
+        $units = 0;
+        $reserved = 0;
+        foreach ($combination === null ? [] : (array) (self::read($combination, 'stocks') ?? []) as $s) {
+            $units += (int) (self::read($s, 'units') ?? 0);
+            foreach ((array) (self::read($s, 'previsions') ?? []) as $prevision) {
+                $type = (string) (self::read($prevision, 'previsionType') ?? '');
+                if ($type === 'RESERVE') {
+                    $reserved += (int) (self::read($prevision, 'units') ?? 0);
+                } elseif ($type === '' || $type === 'AVAILABLE' || $type === 'PREVISION') {
+                    $units += (int) (self::read($prevision, 'units') ?? 0);
+                }
+            }
+        }
+        return ['units' => $units, 'reserved' => $reserved];
+    }
+
+    /**
+     * La regla portada dice otra cosa que la API para la combinación elegida: avisa una vez por producto y petición,
+     * para enterarnos si LogiCommerce cambia su regla. La fila sigue con lo calculado: es la misma cuenta para todas.
+     * Va al registro del complemento ({@see MagicfrontLogger}), nunca a error_log() (AGENTS.md §4).
+     */
+    private static function warnStatusMismatch(mixed $product, int $combinationId, string $computed, string $api): void {
+        static $warned = [];
+        $productId = (int) (self::read($product, 'id') ?? 0);
+        if (isset($warned[$productId])) {
+            return;
+        }
+        $warned[$productId] = true;
+        MagicfrontLogger::record('warning', MagicfrontLogger::COMBINATION_STATUS_DIFFERS,
+            'combination status differs from LogiCommerce: product ' . $productId . ', combination ' . $combinationId,
+            ['reason' => 'computed ' . $computed . ', combinationData.status ' . $api]);
     }
 
     /** Lo que se cobra por una combinación a `$quantity` unidades: el producto más el recargo de cada valor. */

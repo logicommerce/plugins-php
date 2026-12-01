@@ -13,14 +13,19 @@ use FWK\Enums\Parameters;
 use FWK\Enums\RouteType;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\MagicfrontToken;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\MagicfrontUtils;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\GuestAccountUrl;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\OrderDetailUrl;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\PanelUrl;
 use Plugins\ComLogicommerceMagicfront\Dtos\Common\PluginProperties;
+use Plugins\ComLogicommerceMagicfront\Core\Checkout\CheckoutScreen;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RenderMode;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\BreadcrumbResolver;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\PageRelationResolver;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\CheckoutSample;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\AccountSample;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\BlogArticles;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\BlogSample;
+use Plugins\ComLogicommerceMagicfront\Core\Providers\BlogArticlesProvider;
 use Plugins\ComLogicommerceMagicfront\Dtos\Content\PageDocument;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetTypeCollector;
 use Plugins\ComLogicommerceMagicfront\Core\Services\WidgetAssetsBuilder;
@@ -31,6 +36,8 @@ use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontPageType;
 use Plugins\ComLogicommerceMagicfront\Enums\PreviewPageParam;
 use Plugins\ComLogicommerceMagicfront\Enums\SampleSituationParam;
 use Plugins\ComLogicommerceMagicfront\Enums\SpecialPagePId;
+use Plugins\ComLogicommerceMagicfront\Enums\WidgetFamily;
+use Plugins\ComLogicommerceMagicfront\Enums\WidgetSettingValue;
 use Plugins\ComLogicommerceMagicfront\Services\WidgetsService;
 use SDK\Core\Dtos\ElementCollection;
 use SDK\Core\Dtos\Filter\Filter;
@@ -42,6 +49,7 @@ use SDK\Dtos\Catalog\Page\Page;
 use FWK\Services\Dtos\BundleDefinitionsWithGroupings;
 use SDK\Dtos\Catalog\Product\Product;
 use SDK\Dtos\Common\Route;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\PageWidgetFamilies;
 use Plugins\ComLogicommerceMagicfront\Core\Providers\WidgetDataProvider;
 use Plugins\ComLogicommerceMagicfront\Core\Providers\ProviderContext;
 use Plugins\ComLogicommerceMagicfront\Core\Providers\ProviderRegistry;
@@ -120,12 +128,18 @@ trait MagicfrontTrait {
 
     /** Memoized `GET /samples/checkout` (array as the backend returns it); null until first asked. */
     private ?array $checkoutSampleCache = null;
+    private ?array $blogSampleCache = null;
 
     private array $relatedItemsCache = [];
 
     private bool $magicfrontPageResolved = false;
 
     private ?Page $magicfrontPageCache = null;
+
+    /** The published page's document, read once: the batch asks what it carries and the render paints it (#4347). */
+    private ?PageDocument $storefrontDocumentCache = null;
+
+    private bool $storefrontDocumentResolved = false;
 
     // ─── FWK lifecycle ─────────────────────────────────────────────────────
 
@@ -139,8 +153,12 @@ trait MagicfrontTrait {
             self::MFF_STORE_WIDGET   => new FilterInput($noMod),
             PanelUrl::PARAM          => new FilterInput($noMod),
             // The order the account's order detail section shows (#4508): the widget tells «not found» (asked, not
-            // loaded) from «pick an order» (not asked) with it; the data itself is page.orderDetail.
+            // loaded) from «pick an order» (not asked) with it; the data itself is page.service.orderDetail.
             OrderDetailUrl::PARAM    => new FilterInput($noMod),
+            // The account sections of a visitor who has not signed in (#4509): the password link of «set a new
+            // password» and how the e-mail verification went. The data of the link is page.passwordReset.
+            GuestAccountUrl::HASH    => new FilterInput($noMod),
+            GuestAccountUrl::VERIFY  => new FilterInput($noMod),
             // Raw request `id` (e.g. the selected shopping list) exposed to widgets via requestParams —
             // request state, not API data; widgets apply their own selection rule from it.
             Parameters::ID           => new FilterInput($noMod),
@@ -154,8 +172,16 @@ trait MagicfrontTrait {
             SampleSituationParam::VIEWER  => new FilterInput($noMod),
             SampleSituationParam::ACCOUNT => new FilterInput($noMod),
             SampleSituationParam::LINK    => new FilterInput($noMod),
+            SampleSituationParam::LICENSES => new FilterInput($noMod),
+            SampleSituationParam::ORDER   => new FilterInput($noMod),
             SampleSituationParam::AUTH    => new FilterInput($noMod),
             SampleSituationParam::BASKET  => new FilterInput($noMod),
+            // The blog's simulator (E31, #5937).
+            SampleSituationParam::BLOG_IMAGES        => new FilterInput($noMod),
+            SampleSituationParam::BLOG_POSTS         => new FilterInput($noMod),
+            SampleSituationParam::BLOG_COMMENTS      => new FilterInput($noMod),
+            SampleSituationParam::BLOG_SEARCH        => new FilterInput($noMod),
+            SampleSituationParam::BLOG_COMMENTS_MODE => new FilterInput($noMod),
         ];
     }
 
@@ -238,6 +264,7 @@ trait MagicfrontTrait {
         $instances       = $this->widgetsService->getPageWidgetInstances($this->pageId, $this->resolveContentLanguage());
         Utils::addTimerDebugFlag('mf-batchPageWidgets', Timer::END_SUFFIX);
         $this->widgets   = WidgetTypeCollector::flatten($instances);
+        PageWidgetFamilies::remember($this->widgets);
         $this->pages     = WidgetToPageTransformer::transform(new ElementCollection(['items' => $instances]));
         Utils::addTimerDebugFlag('mf-batchChromeRefs', Timer::START_SUFFIX);
         $facts            = $this->widgetsService->getPageFacts($this->pageId);
@@ -286,12 +313,9 @@ trait MagicfrontTrait {
      * @return array
      */
     private function loadStorefrontData(): array {
-        $pageDto = $this->magicfrontPage();
-        if (!$pageDto instanceof Page) {
-            return [];
-        }
-        $document = PageDocument::fromJson($pageDto->getLanguage()?->getPageContent());
-        if ($document === null) {
+        $pageDto  = $this->magicfrontPage();
+        $document = $this->storefrontDocument();
+        if (!$pageDto instanceof Page || $document === null) {
             return [];
         }
         $this->widgets  = WidgetTypeCollector::flatten($document->widgets()?->getItems() ?? []);
@@ -323,14 +347,21 @@ trait MagicfrontTrait {
         PageRelationResolver::attachProducts($this->pages, $this->routeProducts());
         // Category routes whose buyer filter found nothing attach the category's own facets → page.categoryFacets.
         PageRelationResolver::attachCategoryFacets($this->pages, $this->routeCategoryFacets());
+        // In the canvas, a featured-products block with no category and no list of its own: the sample's products.
+        $this->attachCanvasSampleProducts();
         PageRelationResolver::attachBreadcrumb($this->pages, $this->sampleCategoryBreadcrumb()
             ?? $this->sampleProductBreadcrumb()
             ?? BreadcrumbResolver::build($this->getRoute(), $this->magicfrontPage()));
         // Account/session widgets attach via the provider registry (runs when their widget type is
         // present, independent of route — the basis for placing account widgets on any page).
+        // A blog page with no real post, category, tag or author of its own (the editor): MagicFront's blog sample,
+        // before the providers, which leave alone what the sample already set.
+        $this->attachBlogSample();
         Utils::addTimerDebugFlag('mf-providerAttach', Timer::START_SUFFIX);
         $this->dispatchProviderAttach($templates);
         Utils::addTimerDebugFlag('mf-providerAttach', Timer::END_SUFFIX);
+        // In the canvas «Artículos» asks the API for nothing of its own (contract rule 3): what it lacks, the sample.
+        $this->attachBlogSampleArticles();
         // The account page in the editor canvas: the sample customer instead of the account data it never fetches.
         $this->attachAccountSample();
         // Product-detail routes attach the bundle definitions → page.productBundles. No-op elsewhere.
@@ -380,9 +411,16 @@ trait MagicfrontTrait {
         // document from the initial full load, so the tab-swap response ships HTML only.
         $showAssets = /* !MagicfrontUtils::isContentOnlyRequest() && */ // Disabled: no code has ever sent X-MFF-Content-Only (userPanel uses the widgetContent endpoint). Delete in the cleanup.
             (!$canvasMode || $previewMode) && !empty($this->pageId) && !empty($widgetTypes);
-        $assets = $showAssets
+        // A sheet of the editor's canvas view is the canvas, so the widget CSS would come later from canvas.js, and the
+        // page painted itself unstyled first (huge buttons, a taller page). The sheet ships the widget CSS in the
+        // document, as the storefront does; its JS stays with canvas.js, so nothing runs twice.
+        $sheetCss = RenderMode::isSheetMode() && !empty($this->pageId) && !empty($widgetTypes);
+        $assets = ($showAssets || $sheetCss)
             ? (new WidgetAssetsBuilder())->build($this->widgets, $templates)
             : ['css' => '', 'js' => ''];
+        if (!$showAssets) {
+            $assets['js'] = '';
+        }
 
         $this->setDataValue(MagicfrontControllerData::WIDGET_TEMPLATE_LIST, $widgetTemplateList);
         $this->setDataValue(MagicfrontControllerData::WIDGET_TYPES, $widgetTypes);
@@ -420,6 +458,35 @@ trait MagicfrontTrait {
         return $this->magicfrontPageCache;
     }
 
+    /** The published blob of {@see magicfrontPage()}, decoded once per request; null without a MagicFront page. */
+    private function storefrontDocument(): ?PageDocument {
+        if (!$this->storefrontDocumentResolved) {
+            $this->storefrontDocumentResolved = true;
+            $this->storefrontDocumentCache = PageDocument::fromJson($this->magicfrontPage()?->getLanguage()?->getPageContent());
+        }
+        return $this->storefrontDocumentCache;
+    }
+
+    /**
+     * Which widget families the page this request paints carries (#4347, #6972), already in the batch: the
+     * editor reads the page's widgets in {@see setMagicfrontBatchData()} (so call it first), the store decodes the
+     * published page the route's existence check already brought. Only a route with its special page: any other one
+     * reads its page from the controller's item, which the batch has not loaded yet (resolving it now would remember
+     * «no page» for the render). Null when it is not known.
+     */
+    protected function pageWidgetFamilies(): ?PageWidgetFamilies {
+        if (
+            RenderMode::isPreviewMode()
+            || SpecialPagePId::forRouteType((string) $this->getRoute()?->getType()) === null
+        ) {
+            return PageWidgetFamilies::current();
+        }
+        $document = $this->storefrontDocument();
+        return $document === null
+            ? null
+            : PageWidgetFamilies::remember(WidgetTypeCollector::flatten($document->widgets()?->getItems() ?? []));
+    }
+
     /**
      * Reads a single published page by its stable pId via the LC FOB — the one the route's existence check already
      * fetched in this request when there is one ({@see PluginProperties::loadSpecialPage()}).
@@ -453,6 +520,7 @@ trait MagicfrontTrait {
             RenderMode::isCanvasMode(),
             $sharedNeeds,
             $templates,
+            true,
         );
     }
 
@@ -495,7 +563,8 @@ trait MagicfrontTrait {
      * pseudo (onePageCheckout's columns, cardGrid's cards, …): those render all at once, so trimming
      * them dropped every data type living outside the first column/card. (Aligning with the DTO's
      * autoGenerated-based check is deferred — an unpopulated autoGenerated on the FOB blob would
-     * silently disable trimming.)
+     * silently disable trimming.) And only among the children of a panel widget ({@see self::hostsPanels()}):
+     * a group's children have no slotId either, and all of them render.
      *
      * Active-panel resolution mirrors the template: with a valid `?mfPanel`, the matching pseudo; with an
      * absent/unknown one, the prefix up to and including the first pseudo that has NO `gatingFlag` (that
@@ -506,7 +575,7 @@ trait MagicfrontTrait {
      */
     private function collectKeepTypes(array $items, string $activeSection, array &$keep): void {
         foreach ($items as $page) {
-            if (!$page instanceof Page) {
+            if (!$page instanceof Page || $this->isOtherCheckoutScreen($page)) {
                 continue;
             }
             $type = $page->getCustomType();
@@ -520,7 +589,7 @@ trait MagicfrontTrait {
                     $pseudos[] = $sp;
                 }
             }
-            if ($pseudos === []) {
+            if (!$this->hostsPanels($pseudos)) {
                 $this->collectKeepTypes($subpages, $activeSection, $keep);
                 continue;
             }
@@ -581,6 +650,48 @@ trait MagicfrontTrait {
         return (string) ($ms['sectionKey'] ?? '') !== ''
             || !empty($ms['isTitle'])
             || (string) ($ms['lcFunction'] ?? '') !== '';
+    }
+
+    /**
+     * Returns whether the given widget is a page of the checkout page other than the one the store paints on this route:
+     * the one-page checkout is «Payment», a checkoutScreen the page of its screen key.
+     *
+     * @param Page $page
+     *
+     * @return bool
+     */
+    private function isOtherCheckoutScreen(Page $page): bool {
+        $family = $page->getCustomType();
+        if (RenderMode::isCanvasMode() || !in_array($family, [WidgetFamily::ONE_PAGE_CHECKOUT_PAGE, WidgetFamily::CHECKOUT_SCREEN], true)) {
+            return false;
+        }
+        $routeScreenKey = CheckoutScreen::getRouteScreenKey((string) $this->getRoute()?->getType());
+        if ($family === WidgetFamily::ONE_PAGE_CHECKOUT_PAGE) {
+            return $routeScreenKey !== WidgetSettingValue::SCREEN_KEY_PAY;
+        }
+        return CheckoutScreen::getWidgetScreenKey($page->getModuleSettings()) !== $routeScreenKey;
+    }
+
+    /**
+     * Whether these children with no slotId are the panels of a panel widget (userPanel@1), which renders only the
+     * active one: at least one of them carries a panel field (the template reads sectionKey, isTitle, lcFunction and
+     * gatingFlag, and no other widget declares them). The children of a group, tabs or a slider have no slotId either,
+     * and every one of them renders: taken for panels, only the first one's data was fetched, and a blogListing,
+     * basketContent or account data widget behind it got none (F-903). A panel widget whose panels carry none of those
+     * fields is walked whole, as before the trimming: every panel's data, never a missing one.
+     *
+     * @param Page[] $pseudos
+     */
+    private function hostsPanels(array $pseudos): bool {
+        foreach ($pseudos as $pseudo) {
+            $settings = $pseudo->getModuleSettings();
+            foreach (['sectionKey', 'isTitle', 'lcFunction', 'gatingFlag'] as $field) {
+                if (array_key_exists($field, $settings)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Run every applicable provider's attach() over the widget pages. */
@@ -724,8 +835,10 @@ trait MagicfrontTrait {
      * does, so it gets no sample.
      */
     private function attachAccountSample(): void {
-        if ($this->pageType !== MagicfrontPageType::USER_AREA || !RenderMode::isCanvasMode()
-            || !$this->widgetsService instanceof WidgetsService) {
+        if (
+            $this->pageType !== MagicfrontPageType::USER_AREA || !RenderMode::isCanvasMode()
+            || !$this->widgetsService instanceof WidgetsService
+        ) {
             return;
         }
         AccountSample::attach($this->pages, $this->widgetsService->getSample(
@@ -740,6 +853,54 @@ trait MagicfrontTrait {
             && (string) $this->getRoute()?->getType() !== RouteType::CATEGORY
             && RenderMode::isPreviewMode()
             && $this->widgetsService instanceof WidgetsService;
+    }
+
+    /**
+     * A blog page (BLOG_HOME, BLOG_CATEGORY, BLOG_TAGS, BLOG_AUTHOR, BLOG_POST) painted in the editor or its preview on a
+     * route that is not its own — the canvas loads a page from the shop root — has no post, category, tag or author
+     * to show: it gets MagicFront's blog sample (`GET /samples/blog`, E31 contract §4), in the situation the simulator
+     * chose (`mfSampleBlog*`). On its own route (a real one chosen in the editor, §4.2) it paints the real data.
+     */
+    private function paintsSampleBlog(): bool {
+        $route = MagicfrontPageType::BLOG_ROUTE[$this->pageType] ?? null;
+        return $route !== null
+            && (string) $this->getRoute()?->getType() !== $route
+            && RenderMode::isPreviewMode()
+            && $this->widgetsService instanceof WidgetsService;
+    }
+
+    private function attachBlogSample(): void {
+        if ($this->paintsSampleBlog()) {
+            BlogSample::attach($this->pages, $this->blogSample(), $this->pageType, BlogArticlesProvider::homeUrl());
+        }
+    }
+
+    /**
+     * «Artículos» in the canvas that the providers left without posts — a page that is not of the blog (the latest
+     * posts on a home page), or a source the route's batch did not bring — get the sample's (contract rule 3).
+     */
+    private function attachBlogSampleArticles(): void {
+        if (!RenderMode::isCanvasMode() || !$this->widgetsService instanceof WidgetsService) {
+            return;
+        }
+        $pending = array_filter(
+            BlogArticles::instances($this->pages?->getItems() ?? []),
+            static fn($instance): bool => $instance->getBlogArticles() === null
+        );
+        if ($pending !== []) {
+            BlogSample::attachArticles($pending, $this->blogSample(), BlogArticlesProvider::homeUrl());
+        }
+    }
+
+    private function blogSample(): array {
+        if ($this->blogSampleCache === null) {
+            $this->blogSampleCache = $this->widgetsService->getSample(
+                MagicfrontPageType::SAMPLE_KIND[MagicfrontPageType::BLOG_HOME],
+                $this->resolveContentLanguage(),
+                SampleSituationParam::fromRequest(fn(string $p): mixed => $this->getRequestParam($p, false, null))
+            );
+        }
+        return $this->blogSampleCache;
     }
 
     private function categorySample(): array {
@@ -772,6 +933,18 @@ trait MagicfrontTrait {
                 : [];
         }
         return $this->checkoutSampleCache;
+    }
+
+    /**
+     * In the editor canvas, a featured-products block with no category picked paints the category sample's products,
+     * without their photos, instead of empty cards (#6685, #9001; {@see PageRelationResolver::attachCanvasSampleProducts()}).
+     * Never outside the canvas: in the shop, and in the preview tab, a block without a category stays empty.
+     */
+    private function attachCanvasSampleProducts(): void {
+        if (!RenderMode::isCanvasMode() || !$this->widgetsService instanceof WidgetsService) {
+            return;
+        }
+        PageRelationResolver::attachCanvasSampleProducts($this->pages, fn(): ?ElementCollection => PageRelationResolver::canvasSampleProducts($this->categorySample()));
     }
 
     private function productSample(): array {

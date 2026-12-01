@@ -76,7 +76,7 @@ class CheckoutRoute {
      * derived from it and every reloaded widget used to be served the one-page checkout's arguments —
      * which on the payment-and-shipping step would hand the basket recap an editable units column
      * instead of plain text ({@see \FWK\ViewHelpers\Basket\Macro\BasketContent::getQuantityOutput}).
-     * The Referer is the page the widget lives on, and {@see WidgetContentHandler::resolveBlobPId()}
+     * The Referer is the page the widget lives on, and {@see RouteResolver::refererPagePId()}
      * already resolves it the same way, so the step comes back without changing the widgets' request.
      */
     private static function fromReferer(): ?string {
@@ -94,10 +94,5 @@ class CheckoutRoute {
         }
         self::$refererStep = $routeType;
         return $routeType;
-    }
-
-    /** The basket step is the only one where the shopper still edits units and removes rows. */
-    public static function isBasketStep(): bool {
-        return self::current() === RouteType::CHECKOUT_BASKET;
     }
 }

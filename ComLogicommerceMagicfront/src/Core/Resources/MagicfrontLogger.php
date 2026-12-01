@@ -24,7 +24,16 @@ final class MagicfrontLogger extends LoggerAdapter {
 
     /** The header's category tree could not be read: the menu shows its empty state. */
     public const HEADER_CATEGORY_MENU_UNAVAILABLE = 'header_category_menu_unavailable';
-    public const OAUTH_TEMPLATE_MISSING = 'oauth_template_missing';
+
+    /** A widget stream could not paint its widgets: the page fetches each module on its own. */
+    public const WIDGET_STREAM_FAILED = 'widget_stream_failed';
+
+    /**
+     * A row of the references table: the plugin's port of LogiCommerce's rule says something else than the API for
+     * the chosen combination (once per product and request). The row keeps the computed status; the line says
+     * LogiCommerce may have changed its rule.
+     */
+    public const COMBINATION_STATUS_DIFFERS = 'combination_status_differs';
 
     protected const REQUIRED_PARAMS = ['code'];
 

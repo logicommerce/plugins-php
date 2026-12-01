@@ -20,6 +20,9 @@ class SharedPlugin extends Element {
 
     protected bool $enabled = false;
 
+    /** @var string[] the modules of the store's plugins that provide this type (`com.logicommerce.googleconnect`…), in the store's order */
+    protected array $modules = [];
+
     /**
      * Sets whether a plugin of the store provides this type.
      *
@@ -36,5 +39,24 @@ class SharedPlugin extends Element {
      */
     public function isEnabled(): bool {
         return $this->enabled;
+    }
+
+    /**
+     * Sets the modules of the store's plugins that provide this type (`shared.plugins.oauth.modules`): a widget that
+     * paints one button per connector (the account panel's social sign-in) shows only those the store has.
+     *
+     * @param string[] $modules
+     */
+    public function setModules(array $modules): void {
+        $this->modules = array_values($modules);
+    }
+
+    /**
+     * Returns the modules of the store's plugins that provide this type, in the store's order.
+     *
+     * @return string[]
+     */
+    public function getModules(): array {
+        return $this->modules;
     }
 }

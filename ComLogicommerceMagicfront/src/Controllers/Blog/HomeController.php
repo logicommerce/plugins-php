@@ -7,9 +7,9 @@ namespace Plugins\ComLogicommerceMagicfront\Controllers\Blog;
 use FWK\Controllers\Blog\HomeController as FWKBlogHomeController;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Traits\BlogControllerTrait;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Traits\MagicfrontTrait;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\BlogPostParameters;
 use SDK\Core\Resources\BatchRequests;
 use SDK\Dtos\Common\Route;
-use SDK\Services\Parameters\Groups\Blog\BlogPostParametersGroup;
 
 /**
  * Plugin override for the blog home route (RouteType::BLOG_HOME, /blog). Renders
@@ -31,7 +31,8 @@ class HomeController extends FWKBlogHomeController {
 
     protected function setBatchData(BatchRequests $requests): void {
         parent::setBatchData($requests);
-        $this->addBlogBatch($requests, new BlogPostParametersGroup());
+        // Its own parameters: the archive month's dates go as the API reads them (#9902).
+        $this->addBlogBatch($requests, new BlogPostParameters());
     }
 
     protected function setData(array $additionalData = []): void {

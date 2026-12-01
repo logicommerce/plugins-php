@@ -25,9 +25,7 @@ class PluginTwigBootstrap {
         // template turns it on — include(…, sandboxed = true) in the widgets macro. Without the extension that
         // include would render UNsandboxed and say nothing, so it goes wherever the widget functions go. The
         // preview renderer registers its own, globally on, before calling this.
-        if (!$twig->hasExtension(SandboxExtension::class)) {
-            $twig->addExtension(new SandboxExtension(new WidgetSecurityPolicy(), false));
-        }
+        self::addSandbox($twig);
         foreach ($ctx->toGlobals() as $key => $value) {
             $twig->addGlobal($key, $value);
         }
@@ -42,6 +40,16 @@ class PluginTwigBootstrap {
      * is already locked when controller hooks fire. Globals can NOT be applied.
      */
     public static function applyLazyFunctions(Environment $twig, ContextBuilder $ctx): void {
+        // The widgets macro (twigCoreTemplates) renders in THIS environment, which FWK has already initialised (it loads
+        // its core macros first), so no sandbox can be added to it: widget templates render in its SandboxedTwin.
+        SandboxedTwin::useContext($ctx);
         MagicfrontTwigFunctions::registerLateBinding($twig, $ctx);
+    }
+
+    /** The widget sandbox (WidgetSecurityPolicy), registered OFF: only a widget's own template turns it on. */
+    private static function addSandbox(Environment $twig): void {
+        if (!$twig->hasExtension(SandboxExtension::class)) {
+            $twig->addExtension(new SandboxExtension(new WidgetSecurityPolicy(), false));
+        }
     }
 }

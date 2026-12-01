@@ -14,10 +14,22 @@
 {%- block headContent -%}
     {%- if mff_isCanvasMode() -%}
         <meta http-equiv="Content-Security-Policy" content="script-src 'nonce-{{ mffCspNonce }}' 'strict-dynamic'">
+        {#- A sheet of the editor's canvas view: the page whole, its height told to the editor, `vh` against a desktop screen. #}
+        {%- if mff_isSheetMode() -%}
+            <script nonce="{{ mffCspNonce }}">{{ source('mffJs/sheet-mode.js.twig') }}</script>
+        {%- endif -%}
         {#- What this plugin can paint (PluginCapability): the editor offers a new piece only where the store paints it. #}
         {%- if mffPluginCapabilities is defined and mffPluginCapabilities|length -%}
             <meta name="mff-plugin-capabilities" content="{{ mffPluginCapabilities|e('html_attr') }}">
         {%- endif -%}
+        {#- The store requires signing in to browse (VisitorSession::loginRequired): a visitor never sees «Sin sesión», and the editor says so. #}
+        {%- if mffLoginRequired is defined and mffLoginRequired -%}
+            <meta name="mff-login-required" content="true">
+        {%- endif -%}
+    {%- endif -%}
+    {#- A sheet of the canvas view played as the customer sees it: not the canvas (no CSP nonce), but the sheet script. #}
+    {%- if mff_isSheetMode() and not mff_isCanvasMode() -%}
+        <script>{{ source('mffJs/sheet-mode.js.twig') }}</script>
     {%- endif -%}
     {{ parent() }}
     {%- if mffOverrideHeader|default(false) and mffHeaderCss|default('')|length -%}

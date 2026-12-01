@@ -8,8 +8,8 @@ use SDK\Core\Enums\Enum;
 
 /**
  * The editor's simulator: the canvas URL (and the per-widget refresh) carries the situation the SAMPLE product,
- * category and account customer must be painted in, and the plugin forwards it to `GET /samples/{kind}` as
- * `stock` / `offer` / `reviews` / `listing` / `viewer` / `account` / `link`. The backend owns the meaning and the defaults (an unknown or missing
+ * category, account customer and blog must be painted in, and the plugin forwards it to `GET /samples/{kind}` as
+ * `stock` / `offer` / `reviews` / `listing` / `viewer` / `account` / `link` / `licenses` / `order` / `blog*`. The backend owns the meaning and the defaults (an unknown or missing
  * value is the sample as it ships); this side only copies what it got. A real product is never affected.
  * `wishlist` is not sample data but the simulated SHOPPER: it stays here, read by `mff_product_wishlist()`.
  *
@@ -50,6 +50,27 @@ abstract class SampleSituationParam extends Enum {
     /** `valid` | `expired` — the e-mail link of the new-password and verify pages. */
     public const LINK = 'mfSampleLink';
 
+    /** `all` | `none` — the sample company's licences for roles and for the order approval workflow. */
+    public const LICENSES = 'mfSampleLicenses';
+
+    /** `found` | `pickup` | `no-shipments` | `none` | `not-found` — the open order of the order details. */
+    public const ORDER = 'mfSampleOrder';
+
+    /** The blog sample (E31, #5937): `with` | `without` — posts, categories and authors with or without pictures. */
+    public const BLOG_IMAGES = 'mfSampleBlogImages';
+
+    /** `many` | `one` | `none` — how many posts the blog lists (the open post is always there). */
+    public const BLOG_POSTS = 'mfSampleBlogPosts';
+
+    /** `some` | `none` — the open post with or without comments. */
+    public const BLOG_COMMENTS = 'mfSampleBlogComments';
+
+    /** `none` | `results` | `empty` — the blog home without a search, searching with results or with none. */
+    public const BLOG_SEARCH = 'mfSampleBlogSearch';
+
+    /** `all` | `registered` | `none` — who may comment (the blog settings' `commentsMode`). */
+    public const BLOG_COMMENTS_MODE = 'mfSampleBlogCommentsMode';
+
     /** Request param → backend query param of `GET /samples/{kind}`. */
     public const BACKEND = [
         self::STOCK   => 'stock',
@@ -59,8 +80,15 @@ abstract class SampleSituationParam extends Enum {
         self::VIEWER  => 'viewer',
         self::ACCOUNT => 'account',
         self::LINK    => 'link',
+        self::LICENSES => 'licenses',
+        self::ORDER   => 'order',
         self::AUTH    => 'auth',
         self::BASKET  => 'basket',
+        self::BLOG_IMAGES        => 'blogImages',
+        self::BLOG_POSTS         => 'blogPosts',
+        self::BLOG_COMMENTS      => 'blogComments',
+        self::BLOG_SEARCH        => 'blogSearch',
+        self::BLOG_COMMENTS_MODE => 'blogCommentsMode',
     ];
 
     /**

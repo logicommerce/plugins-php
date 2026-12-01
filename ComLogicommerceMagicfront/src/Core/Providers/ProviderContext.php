@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Plugins\ComLogicommerceMagicfront\Core\Providers;
 
 use FWK\Core\Resources\Session;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetTypeCollector;
 use SDK\Dtos\Common\Route;
 
 /**
@@ -34,6 +35,8 @@ class ProviderContext {
          *  assuming strings made it silently never match. Lets a provider decide by what the templates
          *  actually READ instead of by a hardcoded widget-type list. */
         private readonly array $templates = [],
+        /** The full-page render, which leaves the deferred widgets to `widgetContent`; false on a single widget's. */
+        private readonly bool $fullRender = false,
     ) {
     }
 
@@ -54,13 +57,23 @@ class ProviderContext {
      */
     public function templatesReference(string $needle): bool {
         foreach ($this->templates as $template) {
-            $html = is_string($template) ? $template
-                : (is_object($template) && method_exists($template, 'getTemplateHtml') ? $template->getTemplateHtml() : null);
-            if (is_string($html) && str_contains($html, $needle)) {
+            $html = self::html($template);
+            if ($html !== '' && str_contains($html, $needle)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** The template HTML of the widget keyed $templateKey (its version, else its family), or '' when not in this render. */
+    public function templateOf(string $templateKey): string {
+        return self::html(WidgetTypeCollector::resolveByKey($this->templates, $templateKey));
+    }
+
+    private static function html(mixed $template): string {
+        $html = is_string($template) ? $template
+            : (is_object($template) && method_exists($template, 'getTemplateHtml') ? $template->getTemplateHtml() : null);
+        return is_string($html) ? $html : '';
     }
 
     public function route(): ?Route {
@@ -87,6 +100,16 @@ class ProviderContext {
     /** @param string[] $types */
     public function hasAnyType(array $types): bool {
         return $types !== [] && array_intersect($types, $this->presentTypes) !== [];
+    }
+
+    /** Whether a widget of $family is painted by this render: every one when the render does not say which. */
+    public function isPainted(string $family): bool {
+        return $this->presentTypes === [] || in_array($family, $this->presentTypes, true);
+    }
+
+    /** Whether this is the full-page render, which leaves the deferred widgets to `widgetContent`. */
+    public function fullRender(): bool {
+        return $this->fullRender;
     }
 
     public function getData(string $key): mixed {

@@ -92,16 +92,33 @@ class BaseShared extends Element {
      * PluginService (getCaptchaPluginProperties()…): a plugin of that type is there.
      */
     private static function getApplicationPlugins(): array {
+        return self::pluginsOf(Application::getInstance()->getEcommercePlugins()?->getItems() ?? []);
+    }
+
+    /**
+     * Each plugin type of SharedPluginKeys from the store's plugins: enabled when one provides it, and the modules of
+     * those that do, in the store's order (`shared.plugins.oauth.modules`: which sign-in connectors the store has).
+     *
+     * @param iterable<object> $storePlugins the store's plugins (SDK Plugin: getConnectors(), getModule())
+     * @return array<string, SharedPlugin>
+     */
+    public static function pluginsOf(iterable $storePlugins): array {
         $provided = [];
-        foreach ((Application::getInstance()->getEcommercePlugins()?->getItems() ?? []) as $plugin) {
+        foreach ($storePlugins as $plugin) {
+            $module = method_exists($plugin, 'getModule') ? (string) $plugin->getModule() : '';
             foreach ($plugin->getConnectors() as $type) {
-                $provided[strtoupper($type)] = true;
+                $type = strtoupper((string) $type);
+                $provided[$type] ??= [];
+                if ($module !== '' && !in_array($module, $provided[$type], true)) {
+                    $provided[$type][] = $module;
+                }
             }
         }
         $plugins = [];
         foreach (SharedPluginKeys::getValues() as $type => $key) {
             $plugin = new SharedPlugin();
             $plugin->setEnabled(isset($provided[$type]));
+            $plugin->setModules($provided[$type] ?? []);
             $plugins[$key] = $plugin;
         }
         return $plugins;

@@ -90,15 +90,15 @@ class CheckoutController extends FWKCheckoutController {
         if (is_null($deliveries)) {
             return [];
         }
-        $arguments = array_merge(
-            self::getTheme()->getConfiguration()->getCommerce()->getOscConfiguration()?->getDeliveries() ?? [],
-            [
-                'basket' => $this->getSession()?->getBasket(),
-                'deliveries' => $deliveries,
-                'physicalLocations' => $this->getControllerData(self::PHYSICAL_LOCATIONS),
-                'pickupPointProviders' => $item[self::PICKUP_POINT_PROVIDERS] ?? null,
-            ]
-        );
+        // Without the theme's display options (oscConfiguration.deliveries: showTitle, showLogo, showPickup…, #4347): they
+        // only travel into the view and change no calculation, and what the checkout shows is its widget's setting. Every
+        // theme declared its own oscConfiguration; one without it broke the whole checkout here.
+        $arguments = [
+            'basket' => $this->getSession()?->getBasket(),
+            'deliveries' => $deliveries,
+            'physicalLocations' => $this->getControllerData(self::PHYSICAL_LOCATIONS),
+            'pickupPointProviders' => $item[self::PICKUP_POINT_PROVIDERS] ?? null,
+        ];
         $view = $this->getControllerData(ControllerData::VIEW_HELPERS)->getBasket()->deliveriesMacro($arguments);
         return json_decode(json_encode($view), true);
     }

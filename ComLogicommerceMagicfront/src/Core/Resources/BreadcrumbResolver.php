@@ -8,6 +8,7 @@ use FWK\Core\Resources\Loader;
 use FWK\Enums\LanguageLabels;
 use FWK\Enums\Services;
 use FWK\ViewHelpers\Util\Macro\Breadcrumb as BreadcrumbViewHelper;
+use Plugins\ComLogicommerceMagicfront\Dtos\Content\PublishedBlob;
 use SDK\Dtos\Catalog\Page\Page;
 use SDK\Dtos\Common\Route;
 
@@ -93,7 +94,7 @@ class BreadcrumbResolver {
 
     /** The MagicFront parent-page id from the page's published blob (`content.parentId`), or 0. */
     private static function blobParentId(Page $page): int {
-        $blob = json_decode((string) ($page->getLanguage()?->getPageContent() ?? ''), true);
+        $blob = json_decode((string) (PublishedBlob::json($page->getLanguage()?->getPageContent()) ?? ''), true);
         return is_array($blob) ? (int) ($blob['content']['parentId'] ?? 0) : 0;
     }
 

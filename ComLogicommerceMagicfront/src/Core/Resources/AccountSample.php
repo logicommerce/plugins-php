@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Plugins\ComLogicommerceMagicfront\Core\Resources;
 
-use Plugins\ComLogicommerceMagicfront\Core\SaveForLater\SaveForLaterService;
+use Plugins\ComLogicommerceMagicfront\Core\Providers\ServiceDataRegistry;
 use SDK\Core\Dtos\ElementCollection;
 
 /**
  * Attaches MagicFront's sample customer (`GET /samples/account`, #4502) to the account page in the editor canvas: the
- * same `page.*` variables and setters the store fills from the API ({@see
- * \Plugins\ComLogicommerceMagicfront\Core\Providers\DataWidgetRegistry}), each data type marked in `page.loadedData`,
+ * same `page.service.*` keys the store fills from the API ({@see
+ * \Plugins\ComLogicommerceMagicfront\Core\Providers\ServiceDataRegistry}), each data type marked in `page.loadedData`,
  * and who is looking in `page.accountViewer`. An account piece then reads the same variable in the canvas as in the
  * store, in the situation the editor chose in «Who is looking?».
  *
@@ -21,35 +21,28 @@ use SDK\Core\Dtos\ElementCollection;
  */
 final class AccountSample {
 
-    /** data type (the data widget's, as in `page.loadedData`) => [Page setter => key of the sample] */
-    public const DATA = [
-        'orders'       => ['setOrders' => 'orders', 'setOrdersPagination' => 'ordersPagination', 'setOrdersAccountNames' => 'ordersAccountNames'],
-        'addressBook'  => ['setShippingAddresses' => 'shippingAddresses', 'setInvoicingAddresses' => 'invoicingAddresses'],
-        'rewardPoints' => ['setRewardPoints' => 'rewardPoints'],
-        'voucherCodes' => ['setVoucherCodes' => 'voucherCodes'],
-        'saveForLater' => ['setSaveForLater' => 'saveForLater'],
-    ];
-
     /** Who is looking: `page.accountViewer`, marked as 'viewer' in `page.loadedData` (null = without session). */
     public const VIEWER = 'viewer';
 
+    /** The sample's `page.serviceRequest`: what each sample list was asked with, by key. */
+    private const SERVICE_REQUEST = 'serviceRequest';
+
     /**
-     * The setter batches for $sample, one per data type it carries whole, each with its `page.loadedData` mark.
+     * Returns the setter batches for $sample: one for each `page.service` key it carries, marked in `page.loadedData`.
      *
-     * @return array<int, array<string, mixed>>
+     * @param array $sample
+     *
+     * @return array
      */
     public static function assignments(array $sample): array {
         $batches = [];
-        foreach (self::DATA as $type => $setters) {
-            $batch = [];
-            foreach ($setters as $setter => $key) {
-                if (!array_key_exists($key, $sample) || !is_array($sample[$key])) {
-                    continue 2;
-                }
-                $batch[$setter] = $sample[$key];
+        foreach (ServiceDataRegistry::keys() as $key) {
+            if (is_array($sample[$key] ?? null)) {
+                $batches[] = ['addService' => [$key => $sample[$key]], 'addLoadedData' => $key];
             }
-            $batch['addLoadedData'] = $type;
-            $batches[] = $batch;
+        }
+        if (is_array($sample[self::SERVICE_REQUEST] ?? null)) {
+            $batches[] = ['addServiceRequest' => $sample[self::SERVICE_REQUEST]];
         }
         if (array_key_exists(self::VIEWER, $sample)) {
             $viewer = $sample[self::VIEWER];
@@ -61,18 +54,14 @@ final class AccountSample {
     /**
      * Attaches $sample onto every page in $pages, recursively. A null collection or an empty sample does nothing.
      *
-     * The sample's «saved for later» is the raw collection the API answers ({items, products, bundles}): it is joined
-     * here as the store joins it ({@see SaveForLaterService::richRows()}), so the widget reads the same objects in the
-     * canvas as in the store (#6621).
+     * @param ElementCollection|NULL $pages
+     * @param array $sample
      */
     public static function attach(?ElementCollection $pages, array $sample): void {
         if ($pages === null) {
             return;
         }
         foreach (self::assignments($sample) as $batch) {
-            if (array_key_exists('setSaveForLater', $batch)) {
-                $batch['setSaveForLater'] = (new SaveForLaterService())->richRows($batch['setSaveForLater']);
-            }
             PageRelationResolver::attachWidgetData($pages, $batch);
         }
     }

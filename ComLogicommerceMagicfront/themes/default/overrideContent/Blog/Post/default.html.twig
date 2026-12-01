@@ -1,1 +1,19 @@
 {%- extends 'overrideContent/_shared/mff-page-content.html.twig' -%}
+
+{#- The article page carries, once and whatever pieces it has (BlogControllerTrait::bindBlogPostHead): its structured
+    data (schema.org BlogPosting, JSON-LD) and the script that counts the visit. Neither is set in the editor's canvas;
+    the visit is not set in the preview tab either. -#}
+
+{%- block headContent -%}
+    {{ parent() }}
+    {%- if mffBlogPostingJsonLd|default('')|length -%}
+        <script type="application/ld+json" id="mff-blog-posting">{{ mffBlogPostingJsonLd|raw }}</script>
+    {%- endif -%}
+{%- endblock headContent -%}
+
+{%- block mffScripts -%}
+    {{ parent() }}
+    {%- if mffBlogVisit is defined and mffBlogVisit and mffBlogVisit.url|default('')|length -%}
+        <script data-mff-blog-visit="{{ mffBlogVisit.url|e('html_attr') }}" data-mff-blog-post="{{ mffBlogVisit.postId|e('html_attr') }}">{{ source('mffJs/blog-visit.js.twig') }}</script>
+    {%- endif -%}
+{%- endblock mffScripts -%}

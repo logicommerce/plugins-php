@@ -1,0 +1,23 @@
+/* Counts the visit to a blog article (the plugin's mffBlogHit route, BlogActionHandler), on every published article
+   page whatever pieces it has. The page is cached for everybody, so the HTML only says where to count and each
+   visitor's browser does it, once per article and browser session. postReactions@1 counts the visit itself with the
+   same key ('mffBlogHit:<id>' in sessionStorage, else window.__mffBlogHits): this script runs first (the pieces' scripts
+   run after the page is read), so the piece finds the visit counted and does not count it again. */
+(function (script) {
+  var url = script && script.getAttribute('data-mff-blog-visit');
+  var id = script && script.getAttribute('data-mff-blog-post');
+  if (!url || !id || id === '0') { return; }
+  var key = 'mffBlogHit:' + id;
+  try {
+    if (window.sessionStorage.getItem(key)) { return; }
+    window.sessionStorage.setItem(key, '1');
+  } catch (e) {
+    window.__mffBlogHits = window.__mffBlogHits || {};
+    if (window.__mffBlogHits[id]) { return; }
+    window.__mffBlogHits[id] = true;
+  }
+  try {
+    if (navigator.sendBeacon && navigator.sendBeacon(url)) { return; }
+  } catch (e) { /* sent below */ }
+  if (window.fetch) { fetch(url, { method: 'POST', credentials: 'same-origin', keepalive: true }).catch(function () {}); }
+})(document.currentScript);

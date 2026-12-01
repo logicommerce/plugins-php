@@ -6,8 +6,6 @@ namespace Plugins\ComLogicommerceMagicfront\Controllers\Blog;
 
 use FWK\Controllers\Blog\PostController as FWKBlogPostController;
 use FWK\Core\Controllers\Controller;
-use FWK\Core\Resources\Loader;
-use FWK\Enums\Services;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Traits\BlogControllerTrait;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Traits\MagicfrontTrait;
 use SDK\Core\Resources\BatchRequests;
@@ -28,8 +26,6 @@ class PostController extends FWKBlogPostController {
     use MagicfrontTrait;
     use BlogControllerTrait;
 
-    private const COMMENTS = 'mffBlogComments';
-
     public function __construct(Route $route) {
         parent::__construct($route);
         $this->magicfrontInit($route);
@@ -37,15 +33,18 @@ class PostController extends FWKBlogPostController {
 
     protected function setBatchData(BatchRequests $requests): void {
         parent::setBatchData($requests);
+        // The post's comments (with the comments piece's page size) go in the blog batch.
         $this->addBlogBatch($requests);
-        Loader::service(Services::BLOG)->addGetBlogPostComments($requests, self::COMMENTS, $this->getRoute()->getId());
     }
 
     protected function setData(array $additionalData = []): void {
         parent::setData($additionalData);
+        $post = $this->getControllerData(Controller::CONTROLLER_ITEM);
         $this->bindBlogPage([
-            'post'         => $this->getControllerData(Controller::CONTROLLER_ITEM),
-            'blogComments' => $this->getControllerData(self::COMMENTS),
+            'post'         => $post,
+            'blogComments' => $this->getControllerData(self::BLOG_COMMENTS),
         ]);
+        // Once per article page, not by a piece: the visit and the structured data.
+        $this->bindBlogPostHead($post);
     }
 }

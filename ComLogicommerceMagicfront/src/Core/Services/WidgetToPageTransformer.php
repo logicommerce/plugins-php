@@ -58,7 +58,16 @@ class WidgetToPageTransformer {
             $widget  = $item instanceof WidgetInstance ? $item : new WidgetInstance($item);
             $pages[] = self::transformSingle($widget);
         }
+        self::linkDocument($pages, $pages);
         return new ElementCollection(['items' => $pages]);
+    }
+
+    /** Gives every widget of `$pages` and of their subtrees the top-level widgets of their document. */
+    public static function linkDocument(array $pages, array $document): void {
+        foreach ($pages as $page) {
+            $page->setDocumentPages($document);
+            self::linkDocument($page->getSubpages() ?? [], $document);
+        }
     }
 
     // ─── WidgetInstance → array ───────────────────────────────────────────────

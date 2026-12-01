@@ -92,6 +92,9 @@ abstract class MagicfrontControllerData extends Enum {
     /** What this plugin can paint that an older one could not ({@see PluginCapability::declared()}), only in the editor:
      *  the `content` of `<meta name="mff-plugin-capabilities">`, which tells the editor what to offer for this store. */
     public const PLUGIN_CAPABILITIES             = 'mffPluginCapabilities';
+    /** True only in the editor and when the store requires signing in to browse ({@see \Plugins\ComLogicommerceMagicfront\Core\Resources\VisitorSession::loginRequired()}):
+     *  `<meta name="mff-login-required">`, which tells the editor that a visitor never sees the «Sin sesión» screens (D7-d). */
+    public const LOGIN_REQUIRED                  = 'mffLoginRequired';
 
     /** Public key of the store's captcha plugin, for the storefront's reCAPTCHA loader ('' = no captcha, or the canvas). */
     public const CAPTCHA_SITE_KEY                = 'mffCaptchaSiteKey';
@@ -100,4 +103,10 @@ abstract class MagicfrontControllerData extends Enum {
     public const CONTEXT_CANVAS_MODE  = 'canvasMode';
     public const CONTEXT_PREVIEW_MODE = 'previewMode';
     public const CONTEXT_CORE_MODE    = 'coreMode';
+
+    /** The article page's visit script (`{url, postId}`, {@see \Plugins\ComLogicommerceMagicfront\Core\Resources\BlogLinks::visitScript()}), absent where it must not count. */
+    public const BLOG_VISIT = 'mffBlogVisit';
+
+    /** The article's `BlogPosting` JSON-LD ({@see \Plugins\ComLogicommerceMagicfront\Core\Resources\BlogPostSchema}), '' without one. */
+    public const BLOG_POSTING_JSON_LD = 'mffBlogPostingJsonLd';
 }

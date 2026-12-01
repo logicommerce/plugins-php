@@ -10,6 +10,7 @@ use FWK\Core\Resources\Session\SessionGeneralSettings;
 use FWK\Enums\Services;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\MagicfrontLogger;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RenderMode;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\SampleCategories;
 use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontControllerData;
 use SDK\Application;
 use SDK\Dtos\Catalog\CategoryTree;
@@ -94,16 +95,32 @@ class ContextBuilder {
      */
     public static function fromSession(bool $withNav = true, string $pagePId = '', ?bool $canvasMode = null): self {
         $settings = Session::getInstance()->getGeneralSettings();
+        $preview = RenderMode::isPreviewMode();
         return new self(
             canvasMode: $canvasMode ?? RenderMode::isCanvasMode(),
-            previewMode: RenderMode::isPreviewMode(),
+            previewMode: $preview,
             coreMode: self::DEFAULT_CORE_MODE,
             language: $settings->getLanguage(),
             languages: self::buildLanguagesFromSession($settings),
             currencies: self::buildCurrenciesFromSession($settings),
-            categories: $withNav ? self::buildCategoriesFromArea() : [],
+            categories: $withNav ? self::navCategories($preview, $settings->getLanguage()) : [],
             pagePId: $pagePId,
         );
+    }
+
+    /**
+     * The header's categories: in the editor (its canvas and its preview tab) the sample store's ({@see SampleCategories},
+     * 05-11-2026), as the pages paint the sample product, category and blog there; in the store, or when the sample cannot
+     * be read, the store's own.
+     */
+    private static function navCategories(bool $preview, ?string $language): array {
+        if ($preview) {
+            $sample = SampleCategories::forEditor($language);
+            if ($sample !== []) {
+                return $sample;
+            }
+        }
+        return self::buildCategoriesFromArea();
     }
 
     /**

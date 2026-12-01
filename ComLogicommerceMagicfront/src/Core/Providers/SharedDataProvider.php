@@ -4,45 +4,45 @@ declare(strict_types=1);
 
 namespace Plugins\ComLogicommerceMagicfront\Core\Providers;
 
-use FWK\Core\Controllers\Traits\AddDefaultCountryAndLocationsTrait;
 use FWK\Core\Resources\DateTimeFormatter;
 use FWK\Core\Resources\Language;
+use FWK\Core\Resources\Loader;
 use FWK\Core\Resources\RoutePaths;
 use FWK\Core\Resources\Session;
 use FWK\Core\Resources\Utils;
+use FWK\Enums\Services;
 use FWK\Services\LmsService;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\BasketWidgetData;
 use Plugins\ComLogicommerceMagicfront\Services\WidgetsService;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\MagicfrontUtils;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\SampleCategories;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RenderMode;
 use Plugins\ComLogicommerceMagicfront\Controllers\Resources\Internal\PluginRoute\ComLogicommerceMagicfrontController;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\WeekStart;
-use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetLocator;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\Functions\MagicfrontProductFunctions;
+use Plugins\ComLogicommerceMagicfront\Core\Twig\Security\WidgetSecurityPolicy;
 use SDK\Application;
 use SDK\Core\Dtos\ElementCollection;
 use SDK\Core\Resources\BatchRequests;
 use SDK\Dtos\Basket\Basket;
 use SDK\Enums\PostalCodeType;
+use SDK\Services\Parameters\Groups\Geolocation\LocationParametersGroup;
 
 /**
  * Provides the platform-neutral `shared.*` container consumed by ANY widget (not just account) — the
  * FWK `session`/`settings` globals mirrored whole (`shared.session`, `shared.settings`) plus derived
- * env data (`countries`, `countryNames`, `locationData`, `companyRoles`, `customTags`); base `licenses`
+ * env data (`countries`, `countryNames`, `locationData`, `companyRoles`, `companyLicenses`, `customTags`); base `licenses`
  * come from {@see \Plugins\ComLogicommerceMagicfront\Dtos\Common\BaseShared}. A widget reads uniform `shared.*` keys regardless of
  * platform — porting = re-fill these in the plugin, widget JSON untouched.
  *
  * `shared.*` is UNIVERSAL — {@see self::appliesTo()} always returns true, so it is built on every
  * render and reaches EVERY widget (not just account/location widgets; e.g. an `image` widget can read
- * `shared.session`/`shared.settings`/`shared.licenses`). {@see self::attach()} still fetches per-widget
- * account business data via {@see DataWidgetRegistry}, but that step self-gates (no account / no
- * fetching widget present → no fetch).
+ * `shared.session`/`shared.settings`/`shared.licenses`). What a widget reads from the store's API is
+ * `page.service.*` ({@see ServiceDataProvider}).
  *
  * @package Plugins\ComLogicommerceMagicfront\Core\Providers
  */
 class SharedDataProvider implements WidgetDataProvider {
-
-    use AddDefaultCountryAndLocationsTrait;
 
     /** @var array<string,string>|null */
     private ?array $countryNameMap = null;
@@ -51,11 +51,12 @@ class SharedDataProvider implements WidgetDataProvider {
     private ?array $countrySettingsItems = null;
 
     /**
-     * The widget types whose business data this provider fetches (into `page.*`) via {@see DataWidgetRegistry}: the
-     * data widgets and the pieces that read their data.
+     * No widget-type list: `shared.*` reaches every widget.
+     *
+     * @return string[]
      */
     public function handledTypes(): array {
-        return array_merge(DataWidgetRegistry::types(), DataWidgetRegistry::pieceTypes());
+        return [];
     }
 
     /** Always applies: `shared.*` is universal env data for ANY widget, built on every render. */
@@ -66,49 +67,23 @@ class SharedDataProvider implements WidgetDataProvider {
     public function addBatch(BatchRequests $requests, ProviderContext $ctx): void {
     }
 
+    /** Nothing to attach: `shared` is built in {@see self::sharedData()}. */
     public function attach(?ElementCollection $pages, ProviderContext $ctx): void {
-        if ($pages === null) {
-            return;
-        }
-        // The editor CANVAS renders every panel from its mff_isCanvasMode() MOCK, so the real account
-        // data is never read there — skip all fetches to keep zero account-API calls (getOrders, …) in
-        // the editor. Storefront AND the standalone preview tab fall through and fetch for real.
-        if ($ctx->canvasMode()) {
-            return;
-        }
-        $logged = !empty($ctx->session()?->getBasket()?->getAccount()?->getId());
-        foreach (DataWidgetRegistry::types() as $type) {
-            if ($ctx->hasAnyType([$type])) {
-                if ((!$logged && DataWidgetRegistry::requiresAccount($type)) || DataWidgetRegistry::isDeferred($type)) {
-                    continue;
-                }
-                DataWidgetRegistry::fetchInto($pages, $type, WidgetLocator::findByType($pages, $type));
-                continue;
-            }
-            if (!$logged) {
-                continue;
-            }
-            // No data widget in the panel, but a piece that reads its data (the account Summary's, E22): the piece
-            // asks for it. With the widget there too, the widget's fetch above already serves the piece.
-            foreach (DataWidgetRegistry::piecesReading($type) as $piece) {
-                if ($ctx->hasAnyType([$piece])) {
-                    DataWidgetRegistry::fetchInto($pages, $piece, WidgetLocator::findByType($pages, $piece));
-                    break;
-                }
-            }
-        }
     }
 
     /**
-     * @return array `shared.*` extras (session/settings/countries/countryNames/locationData/basket/companyRoles/customTags/paths/calendar).
+     * @return array `shared.*` extras (session/settings/countries/countryNames/locationData/basket/companyRoles/
+     *         companyLicenses/customTags/paths/calendar).
      *         The countries, the locations and the basket only when a template of the render reads them ({@see SharedNeeds}, #4251):
      *         they cost API calls (or writing out every row) on every page and only the blocks that ask for them use them.
      */
     public function sharedData(ProviderContext $ctx): array {
         return [
             'session'      => $this->buildSessionShared(),
+            'taxesIncluded' => self::taxesIncluded(),
             'settings'     => $this->buildSettingsShared(),
             'companyRoles' => $this->serialize($ctx->getData('companyRoles')),
+            'companyLicenses' => self::companyLicenses(),
             'customTags'   => $this->serialize($ctx->getData('customTags')),
             'paths'        => $this->buildPaths(),
             'calendar'     => self::buildCalendar(),
@@ -170,6 +145,10 @@ class SharedDataProvider implements WidgetDataProvider {
      */
     private static function categoryDropdownShared(): array {
         if (!RenderMode::isCanvasMode()) {
+            return [];
+        }
+        // The canvas bar already starts with this branch ({@see SampleCategories}): handing it again would paint it twice.
+        if (SampleCategories::forEditor(Language::getInstance()->getLanguage()) !== []) {
             return [];
         }
         if (self::$sampleCategoryDropdown !== null) {
@@ -262,6 +241,15 @@ class SharedDataProvider implements WidgetDataProvider {
     }
 
     /**
+     * `shared.taxesIncluded` (#4347): whether the store shows its prices with taxes included. The one place a widget
+     * reads it, instead of `themeConfiguration.commerce.showTaxesIncluded`, and the same mode mff_product_prices
+     * charges with: LogiCommerce's catalog setting, never the theme (#6963, MagicfrontProductFunctions::taxesIncluded).
+     */
+    private static function taxesIncluded(): bool {
+        return MagicfrontProductFunctions::taxesIncluded();
+    }
+
+    /**
      * Session getters excluded from the `shared.session` mirror: they trigger API calls / are heavy /
      * are sensitive / are not session DATA (framework objects). Everything else is carried verbatim.
      */
@@ -330,7 +318,24 @@ class SharedDataProvider implements WidgetDataProvider {
      * @return array
      */
     private function mirrorObject(object $obj, array $skip = []): array {
-        return json_decode(json_encode($this->mirrorGetters($obj, $skip, self::MIRROR_DEPTH)), true) ?? [];
+        return self::pruneSecrets(json_decode(json_encode($this->mirrorGetters($obj, $skip, self::MIRROR_DEPTH)), true) ?? []);
+    }
+
+    /**
+     * Drops every key that names a secret, at any depth, with the widget sandbox's own pattern
+     * ({@see WidgetSecurityPolicy::DENIED_MEMBER_PATTERN}). The sandbox never checks arrays, and `shared.settings` /
+     * `shared.session` mirror whole store objects verbatim: without this a widget template could print a setting
+     * such as a payment plugin's key.
+     */
+    private static function pruneSecrets(array $data): array {
+        foreach ($data as $key => $value) {
+            if (is_string($key) && preg_match(WidgetSecurityPolicy::DENIED_MEMBER_PATTERN, $key)) {
+                unset($data[$key]);
+            } elseif (is_array($value)) {
+                $data[$key] = self::pruneSecrets($value);
+            }
+        }
+        return $data;
     }
 
     /**
@@ -361,6 +366,22 @@ class SharedDataProvider implements WidgetDataProvider {
             return $depth > 0 ? $this->mirrorGetters($value, [], $depth - 1) : null;
         }
         return $value;
+    }
+
+    /**
+     * `shared.companyLicenses` (#8998, request 451 · 4): the company account licences as LogiCommerce derives them, so
+     * no template repeats its rules over the raw `shared.licenses`. `rolesManagement`: roles, structure and moving an
+     * employee (`LmsService::hasAdvcaRolesManagement()`, ADVCAB or ADVCA); `orderApproval`: the order approval workflow
+     * (`LmsService::getAdvcaLicense()`). Whether the user is a main user is already in
+     * `shared.session.basket.accountRegisteredUser.master`.
+     *
+     * @return array{rolesManagement: bool, orderApproval: bool}
+     */
+    private static function companyLicenses(): array {
+        return [
+            'rolesManagement' => LmsService::hasAdvcaRolesManagement(),
+            'orderApproval'   => LmsService::getAdvcaLicense(),
+        ];
     }
 
     /** @return array serialize an ElementCollection (or [] when absent) */
@@ -428,9 +449,12 @@ class SharedDataProvider implements WidgetDataProvider {
      * @return array
      */
     private function buildLocationData(): array {
-        $defaultCountry = $this->getDefaultCountry();
+        $defaultCountry = self::startCountry($this->countrySettingsItems(), [
+            Session::getInstance()->getGeneralSettings()->getCountry(),
+            Application::getInstance()->getEcommerceSettings()?->getGeneralSettings()?->getDefaultCountry() ?? '',
+        ]);
         $provinces = [];
-        foreach ($this->getDefaultCountryLocations() as $location) {
+        foreach ($defaultCountry === null ? [] : $this->countryLocations($defaultCountry->getCode()) as $location) {
             $provinces[] = [
                 'locationId' => $location->getLocationId(),
                 'value'      => $location->getValue(),
@@ -443,6 +467,39 @@ class SharedDataProvider implements WidgetDataProvider {
             'provinces'           => $provinces,
             'locationMode'        => $this->locationMode(),
         ];
+    }
+
+    /**
+     * The country an address form starts on: the first of $wanted the store sells to, else the first of the list. The
+     * FWK's own forms go from the shopper's country (the session's) straight to the first of the list
+     * ({@see \FWK\Core\Controllers\Traits\AddDefaultCountryAndLocationsTrait::getDefaultCountry()}); with the store's
+     * own default country in between, a session without a country of the list (the editor's canvas) starts on the
+     * store's country instead of the first one in alphabetical order («Samoa Americana»).
+     *
+     * @param array $countries the store's countries ({@see \SDK\Dtos\Settings\CountrySettings}), in their order
+     * @param string[] $wanted country codes, best first; an empty one is skipped
+     *
+     * @return mixed the chosen country, or null without countries
+     */
+    public static function startCountry(array $countries, array $wanted): mixed {
+        foreach ($wanted as $code) {
+            if ($code === '') {
+                continue;
+            }
+            foreach ($countries as $country) {
+                if ($country->getCode() === $code) {
+                    return $country;
+                }
+            }
+        }
+        return $countries[0] ?? null;
+    }
+
+    /** @return array the first-level locations (provinces) of the country, as the FWK's forms load them. */
+    private function countryLocations(string $countryCode): array {
+        $params = new LocationParametersGroup();
+        $params->setCountryCode($countryCode);
+        return Loader::service(Services::GEOLOCATION)->getLocations($params)->getItems();
     }
 
     /** LMS location-search mode: ZIP+city license wins, else city, else '' (no license). */

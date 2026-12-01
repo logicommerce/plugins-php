@@ -8,6 +8,7 @@ use Plugins\ComLogicommerceMagicfront\Core\Services\WidgetToPageTransformer;
 use Plugins\ComLogicommerceMagicfront\Dtos\Widgets\WidgetInstanceCollection;
 use Plugins\ComLogicommerceMagicfront\Dtos\Widgets\WidgetTemplate;
 use Plugins\ComLogicommerceMagicfront\Dtos\Widgets\WidgetTemplateCollection;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetTypeCollector;
 use SDK\Core\Dtos\Element;
 use SDK\Core\Dtos\ElementCollection;
 use SDK\Core\Dtos\Traits\ElementTrait;
@@ -42,10 +43,11 @@ class PageDocument extends Element {
     }
 
     /**
-     * Hydrate from a page's pageContent JSON. Returns null when absent or not a MagicFront page
+     * Hydrate from a page's pageContent, plain or compressed ({@see PublishedBlob}). Returns null when absent or not a MagicFront page
      * (no content.widgets), so a normal LogiCommerce page renders untouched.
      */
     public static function fromJson(?string $blob): ?self {
+        $blob = PublishedBlob::json($blob);
         if ($blob === null || $blob === '') {
             return null;
         }
@@ -70,6 +72,11 @@ class PageDocument extends Element {
         return $this->content?->getAccountSections();
     }
 
+    /** Whether the published account page has nothing to show a signed-in shopper ({@see PageContent::isAccountSignedInEmpty()}). */
+    public function signedInEmpty(): bool {
+        return $this->content?->isAccountSignedInEmpty() ?? false;
+    }
+
     public function widgets(): ?WidgetInstanceCollection {
         return $this->content?->getWidgets();
     }
@@ -82,5 +89,19 @@ class PageDocument extends Element {
     /** @return array the full schema keyed by template id (== widget type), unfiltered. */
     public function templatesById(): array {
         return $this->schema?->byId() ?? [];
+    }
+
+    /**
+     * The widget families the page paints, nested ones too (`heading@2` → `heading`): the account page asks whether it
+     * has a form to sign in or to create an account (#9892).
+     *
+     * @return string[]
+     */
+    public function widgetFamilies(): array {
+        $families = [];
+        foreach (WidgetTypeCollector::flatten($this->widgets()?->getItems() ?? []) as $widget) {
+            $families[] = WidgetTypeCollector::familyOf($widget->templateKey());
+        }
+        return array_values(array_unique($families));
     }
 }

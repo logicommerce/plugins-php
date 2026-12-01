@@ -8,6 +8,8 @@ use Plugins\ComLogicommerceMagicfront\Core\Providers\ProviderRegistry;
 use Plugins\ComLogicommerceMagicfront\Core\Providers\SharedDataProvider;
 use Plugins\ComLogicommerceMagicfront\Core\Providers\SharedNeeds;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RenderMode;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\VisitorSession;
+use Plugins\ComLogicommerceMagicfront\Core\Twig\Functions\MagicfrontTwigFunctions;
 use Plugins\ComLogicommerceMagicfront\Dtos\Chrome\ChromeAssets;
 use Plugins\ComLogicommerceMagicfront\Enums\ChromeKind;
 use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontControllerData;
@@ -48,18 +50,25 @@ class ChromeGlobals {
     /** Templates added in this request, for the `shared` they need. */
     private array $chromeTemplates = [];
 
+    /** Runs the providers bound to no widget type over a region's widgets ({@see ProviderRegistry::attachReferenced()}). */
+    private \Closure $attach;
+
     /**
      * Constructor.
      *
      * @param Environment $main
+     * @param \Closure|NULL $attach the providers' attach (pages, templates, canvas);
+     *        {@see ProviderRegistry::attachReferenced()} unless a test replaces it
      */
-    public function __construct(Environment $main) {
+    public function __construct(Environment $main, ?\Closure $attach = null) {
         $this->main = $main;
+        $this->attach = $attach ?? ProviderRegistry::attachReferenced(...);
     }
 
     /**
      * Adds what the layout paints: our header and/or footer, the panel edited alone, and the variant each region starts
-     * with in the canvas. In the canvas, also what this plugin can paint (the editor offers only that).
+     * with in the canvas. In the canvas, also what this plugin can paint (the editor offers only that) and whether the
+     * store requires signing in to browse (the editor then says a visitor never sees the «Sin sesión» screens).
      *
      * @param bool $headerOn
      * @param bool $footerOn
@@ -73,6 +82,7 @@ class ChromeGlobals {
         $this->main->addGlobal(MagicfrontControllerData::OVERRIDE_FOOTER, $footerOn);
         $this->main->addGlobal(MagicfrontControllerData::PANEL_ONLY, $panelOnly?->value);
         $this->main->addGlobal(MagicfrontControllerData::PLUGIN_CAPABILITIES, RenderMode::isCanvasMode() ? PluginCapability::declared() : '');
+        $this->main->addGlobal(MagicfrontControllerData::LOGIN_REQUIRED, RenderMode::isCanvasMode() && VisitorSession::loginRequired());
         $this->panelOnly = $panelOnly;
     }
 
@@ -100,6 +110,8 @@ class ChromeGlobals {
         if ($kind === ChromeKind::CategoryDropdown
             && ($this->panelOnly === $kind || ($assets->pages !== null && count($assets->pages->getItems()) > 0))) {
             $this->main->addGlobal(MagicfrontControllerData::CATEGORY_DROPDOWN_ON, true);
+            // What the widgets read: they paint in the core environment, which never sees this global.
+            MagicfrontTwigFunctions::setCategoryDropdownOn(true);
         }
     }
 
@@ -124,10 +136,18 @@ class ChromeGlobals {
         }
     }
 
+    /**
+     * The pieces of a region read the store's data as on a page and as on their own repaint (GetWidgetHandler): the
+     * providers bound to no widget type run over the region's widgets, for what their templates read. The account panel's
+     * social sign-in gets `page.service.accountLogin`, and its sign-in fields `page.customTags.account` (D21).
+     */
     private function add(ChromeKind $kind, ChromeAssets $assets): void {
         array_push($this->chromeTypes, ...array_keys($assets->templateList));
         foreach ($assets->templateList as $template) {
             $this->chromeTemplates[] = $template;
+        }
+        if ($assets->pages !== null) {
+            ($this->attach)($assets->pages, $assets->templateList, RenderMode::isCanvasMode());
         }
         $this->main->addGlobal($kind->pagesGlobalKey(), $assets->pages);
         $this->main->addGlobal($kind->templatesGlobalKey(), $assets->templateList);

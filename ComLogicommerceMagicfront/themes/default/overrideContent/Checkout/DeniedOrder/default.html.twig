@@ -1,0 +1,5 @@
+{#- Denied order route (RouteType::CHECKOUT_DENIED_ORDER) — MagicFront flow: render the mff_CHECKOUT widget blob (its
+    «Order denied» page, page.checkoutScreen) via the shared page-content template, like Checkout. Its presence is what
+    makes TwigLoader use the MagicFront body instead of the native Content/Checkout/DeniedOrder default.
+    getPath('CHECKOUT_DENIED_ORDER') = 'Checkout\DeniedOrder'. Passthrough only. -#}
+{%- extends 'overrideContent/_shared/mff-page-content.html.twig' -%}

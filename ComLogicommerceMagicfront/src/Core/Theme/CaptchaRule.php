@@ -4,182 +4,180 @@ declare(strict_types=1);
 
 namespace Plugins\ComLogicommerceMagicfront\Core\Theme;
 
-use FWK\Core\Resources\Loader;
-use FWK\Core\Theme\Dtos\Configuration;
-use FWK\Core\Theme\Dtos\FormUseCaptcha;
-use FWK\Core\Theme\Dtos\Forms;
-use FWK\Enums\RouteTypes\InternalAccount;
-use FWK\Enums\RouteTypes\InternalBlog;
-use FWK\Enums\RouteTypes\InternalPage;
-use FWK\Enums\RouteTypes\InternalProduct;
-use FWK\Enums\RouteTypes\InternalResources;
-use FWK\Enums\RouteTypes\InternalUser;
-use FWK\Enums\Services;
+use FWK\Enums\RouteType;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RequestQuery;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetLocator;
 use Plugins\ComLogicommerceMagicfront\Core\Services\RouteResolver;
 use Plugins\ComLogicommerceMagicfront\Core\Services\WidgetToPageTransformer;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\PublishedChrome;
 use Plugins\ComLogicommerceMagicfront\Dtos\Catalog\Page\Page as PluginPage;
-use Plugins\ComLogicommerceMagicfront\Dtos\Content\PageDocument;
+use Plugins\ComLogicommerceMagicfront\Dtos\Common\PluginProperties;
 use Plugins\ComLogicommerceMagicfront\Enums\ChromeKind;
 use Plugins\ComLogicommerceMagicfront\Enums\SpecialPagePId;
+use Plugins\ComLogicommerceMagicfront\Enums\WidgetSetting;
 use SDK\Core\Dtos\ElementCollection;
-use SDK\Core\Resources\BatchRequests;
-use SDK\Core\Services\BatchService;
-use SDK\Dtos\Catalog\Page\Page as SdkPage;
-use SDK\Dtos\Common\Route;
-use SDK\Services\Parameters\Groups\PageParametersGroup;
 
 /**
- * A MagicFront form asks for the captcha when ITS widget says so, never the theme: on the submit of a form LogiCommerce
- * protects, the theme configuration's `forms.useCaptcha.<form>` is set from the `captcha` setting of the widget that
- * sent it, read from what is PUBLISHED (the page the form was on, or the published header, footer or panels), so the
- * browser cannot switch it off. FWK then adds or leaves out the token field it checks (Form::addCaptcha, CheckCaptcha).
+ * This is the 'CaptchaRule' class.
+ * It tells whether a MagicFront form asks for the captcha, by the `captcha` setting of the published widget that sent
+ * it (WIDGET_FIELD, on the page in PAGE_FIELD or the Referer, or in the published header, footer and panels), not the
+ * theme. Only a widget of a family that submits that form counts: a widget not found published, of another family, or
+ * without the setting saved, asks for it. A submit that names no widget asks for it when a published form of those
+ * families asks for it; else the theme decides. MagicfrontTc::getCaptchaTc() writes the answer into the Tc. FWK still
+ * needs the store's captcha plugin to add and check the token.
  *
- * The form names its widget in two hidden fields: {@see self::WIDGET_FIELD} (its id) and {@see self::PAGE_FIELD} (the
- * page it was painted on, `mff_pagePId`, or else the Referer). A submit without them is not one of ours (a theme form) and keeps the theme's
- * setting. A widget that names itself but is not found published, or has no `captcha` saved, asks for the captcha: its
- * setting is on when it is born.
- *
- * Still needs the store's captcha plugin: without it FWK adds no token field whatever the setting says.
+ * @see CaptchaRule::getPostedWidgetAsks()
+ * @see CaptchaRule::widgetAsksOn()
  *
  * @package Plugins\ComLogicommerceMagicfront\Core\Theme
  */
-final class CaptchaRule {
+abstract class CaptchaRule {
 
     public const WIDGET_FIELD = 'mffCaptchaWidget';
 
     public const PAGE_FIELD = 'mffCaptchaPage';
 
-    /** The widget setting ({@see \Plugins\ComLogicommerceMagicfront\Dtos\Catalog\Page\Page::getModuleSettings()}). */
-    public const SETTING = 'captcha';
-
-    private const LOOKUP_KEY = 'mffCaptchaRuleLookup';
-
-    /** Each submit route of a form LogiCommerce can protect, and its key in `forms.useCaptcha`. */
-    public const FORM_BY_ROUTE = [
-        InternalUser::LOGIN => FormUseCaptcha::LOGIN,
-        InternalUser::LOST_PASSWORD => FormUseCaptcha::LOST_PASSWORD,
-        InternalUser::NEW_PASSWORD => FormUseCaptcha::NEW_PASSWORD,
-        InternalUser::UPDATE_PASSWORD => FormUseCaptcha::UPDATE_PASSWORD,
-        InternalUser::DELETE_ACCOUNT => FormUseCaptcha::DELETE_ACCOUNT,
-        InternalUser::DELETE_PAYMENT_CARD => FormUseCaptcha::DELETE_PAYMENT_CARD,
-        InternalUser::ADD_USER => FormUseCaptcha::SET_USER,
-        InternalUser::ADD_USER_FAST_REGISTER => FormUseCaptcha::SET_USER,
-        InternalUser::SET_ADDRESS_BOOK => FormUseCaptcha::SET_USER,
-        InternalUser::RETURN_REQUEST => FormUseCaptcha::RETURN_REQUEST,
-        InternalUser::SET_SHOPPING_LIST => FormUseCaptcha::SHOPPING_LIST,
-        InternalUser::SET_SHOPPING_LIST_ROW => FormUseCaptcha::SHOPPING_LIST_ROW_NOTES,
-        InternalUser::SEND_SHOPPING_LIST_ROWS => FormUseCaptcha::SEND_SHOPPING_LIST_ROWS,
-        InternalUser::DELETE_SHOPPING_LIST_ROWS => FormUseCaptcha::DELETE_SHOPPING_LIST_ROWS,
-        InternalProduct::ADD_COMMENT => FormUseCaptcha::COMMENT,
-        InternalProduct::SET_CONTACT => FormUseCaptcha::PRODUCT_CONTACT,
-        InternalProduct::SET_RECOMMEND => FormUseCaptcha::RECOMMEND,
-        InternalProduct::SUBSCRIBE_STOCK => FormUseCaptcha::STOCK_ALERT,
-        InternalBlog::ADD_COMMENT => FormUseCaptcha::COMMENT,
-        InternalBlog::SUBSCRIBE => FormUseCaptcha::BLOG_SUBSCRIBE,
-        InternalPage::SEND_CONTACT => FormUseCaptcha::CONTACT,
-        InternalResources::SEND_MAIL => FormUseCaptcha::SEND_MAIL,
-        InternalAccount::UPDATE_REGISTERED_USER => FormUseCaptcha::SET_REGISTERED_USER,
-        InternalAccount::CREATE_ACCOUNT_REGISTERED_USER => FormUseCaptcha::ACCOUNT_REGISTERED_USER_CREATE,
-        InternalAccount::APPROVE_ACCOUNT_REGISTERED_USER => FormUseCaptcha::ACCOUNT_REGISTERED_USER_APPROVE,
-        InternalAccount::MOVE_ACCOUNT_REGISTERED_USER => FormUseCaptcha::ACCOUNT_REGISTERED_USER_MOVE,
-    ];
+    private const OFF = [false, 'false', 0, '0', ''];
 
     /**
-     * The routes the rule acts on, for PluginProperties::getTcOverridePages().
+     * Returns whether the widget that sent the submit, of one of the given families, asks for the captcha, null when no
+     * MagicFront widget sent it
      *
-     * @return string[]
+     * @param string[] $families
+     *
+     * @return bool|NULL
      */
-    public static function routes(): array {
-        return array_keys(self::FORM_BY_ROUTE);
+    public static function getPostedWidgetAsks(array $families): ?bool {
+        $widgetIds = RequestQuery::postedIds(self::WIDGET_FIELD);
+        if ($widgetIds === []) {
+            return self::anyShownFormAsks($families) ? true : null;
+        }
+        return self::isOn(self::getPublishedWidget($widgetIds, $families)?->getModuleSettings() ?? []);
     }
 
     /**
-     * The configuration data with `forms.useCaptcha.<form>` set from the widget that sent this submit, or untouched when
-     * the route is not a protected form or the submit is not from a MagicFront widget.
+     * Returns whether a published form of the given families this visitor is shown asks for the captcha
      *
-     * @param array $configurationData
-     * @param string $routeType
+     * @param string[] $families
+     *
+     * @return bool
+     */
+    private static function anyShownFormAsks(array $families): bool {
+        foreach (self::getKnownPages() as $pages) {
+            foreach (WidgetLocator::all($pages) as $widget) {
+                if (self::asksAsShown($widget, $families)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Returns whether the given widget is of the given families, shown to this visitor and has its captcha on
+     *
+     * @param PluginPage $widget
+     * @param string[] $families
+     *
+     * @return bool
+     */
+    private static function asksAsShown(PluginPage $widget, array $families): bool {
+        $settings = $widget->getModuleSettings();
+        return in_array((string) $widget->getCustomType(), $families, true)
+            && array_key_exists(WidgetSetting::CAPTCHA, $settings)
+            && !WidgetLocator::isHidden($settings)
+            && WidgetLocator::isShownToVisitor($settings)
+            && self::isOn($settings);
+    }
+
+    /**
+     * Returns the widgets of the published header, footer and panels and of the account and checkout pages
+     *
      * @return array
      */
-    public static function apply(array $configurationData, string $routeType): array {
-        $widgetId = RequestQuery::postedValue(self::WIDGET_FIELD, RequestQuery::matching('/^[A-Za-z0-9_-]{1,64}$/'));
-        if ($widgetId === null) {
-            return $configurationData;
+    private static function getKnownPages(): array {
+        $pages = [];
+        $chrome = new PublishedChrome(null);
+        foreach (ChromeKind::cases() as $kind) {
+            $document = $chrome->getDocument($kind);
+            if ($document !== null) {
+                $pages[] = WidgetToPageTransformer::transform($document->widgetsFor($kind));
+            }
         }
-        $pagePId = RequestQuery::postedValue(self::PAGE_FIELD, RequestQuery::matching('/^[A-Za-z0-9_.-]{1,128}$/')) ?? self::refererPId();
-        return self::withWidgetSetting($configurationData, $routeType, self::findPublished($pagePId, $widgetId)?->getModuleSettings());
+        $properties = PluginProperties::current();
+        foreach ([RouteType::ACCOUNT, RouteType::CHECKOUT] as $routeType) {
+            if ($properties?->isServed($routeType)) {
+                $pages[] = PluginProperties::loadPageDocument((string) SpecialPagePId::forRouteType($routeType))?->toPages();
+            }
+        }
+        return $pages;
     }
 
     /**
-     * The configuration data with `forms.useCaptcha.<form>` set from the settings of the widget (null = not found
-     * published: on).
+     * Returns whether the form of the given family, painted on the page with the given pId, asks for the captcha. Used
+     * by the forms the plugin answers itself (the blog comment form), whose page the server knows: the posted page and
+     * the Referer are not read
      *
-     * @param array $configurationData
-     * @param string $routeType
-     * @param array|NULL $widgetSettings
-     * @return array
+     * @param string $pagePId
+     * @param string $family
+     *
+     * @return bool
      */
-    public static function withWidgetSetting(array $configurationData, string $routeType, ?array $widgetSettings): array {
-        $form = self::FORM_BY_ROUTE[$routeType] ?? null;
-        if ($form === null) {
-            return $configurationData;
+    public static function widgetAsksOn(string $pagePId, string $family): bool {
+        $widgetIds = RequestQuery::postedIds(self::WIDGET_FIELD);
+        if ($widgetIds === []) {
+            return true;
         }
-        $configurationData[Configuration::FORMS][Forms::USE_CAPTCHA][$form] = self::isOn($widgetSettings ?? []);
-        return $configurationData;
+        return self::asksIn(PluginProperties::loadPageDocument($pagePId)?->toPages(), $widgetIds, [$family]);
     }
 
     /**
-     * Whether the widget asks for the captcha: on unless it has it saved switched off.
+     * Returns whether the first of the given widgets found among the given ones, of one of the given families, asks for
+     * the captcha: it does unless found with its captcha off
+     *
+     * @param ElementCollection|NULL $pages
+     * @param string[] $widgetIds
+     * @param string[] $families
+     *
+     * @return bool
+     */
+    public static function asksIn(?ElementCollection $pages, array $widgetIds, array $families): bool {
+        return self::isOn(WidgetLocator::findShown($pages, $widgetIds, $families)?->getModuleSettings() ?? []);
+    }
+
+    /**
+     * Returns whether the widget with the given settings asks for the captcha: on unless saved switched off
      *
      * @param array $settings
+     *
      * @return bool
      */
     public static function isOn(array $settings): bool {
-        if (!array_key_exists(self::SETTING, $settings)) {
+        if (!array_key_exists(WidgetSetting::CAPTCHA, $settings)) {
             return true;
         }
-        return !in_array($settings[self::SETTING], [false, 'false', 0, '0', ''], true);
+        return !in_array($settings[WidgetSetting::CAPTCHA], self::OFF, true);
     }
 
     /**
-     * The widget among `$pages` whose id (or draft id, as the widgets macro paints it) is `$widgetId`.
+     * Returns the first of the given widgets, of one of the given families, found published: on the page the form was
+     * painted on, else in the published header, footer and panels
      *
-     * @param ElementCollection|NULL $pages
-     * @param string $widgetId
+     * @param string[] $widgetIds
+     * @param string[] $families
+     *
      * @return PluginPage|NULL
      */
-    public static function findIn(?ElementCollection $pages, string $widgetId): ?PluginPage {
-        $stack = $pages?->getItems() ?? [];
-        while ($stack !== []) {
-            $page = array_shift($stack);
-            if (!$page instanceof PluginPage) {
-                continue;
-            }
-            if ((string) $page->getId() === $widgetId || (string) $page->getDraftId() === $widgetId) {
-                return $page;
-            }
-            array_push($stack, ...($page->getSubpages() ?? []));
-        }
-        return null;
-    }
-
-    /** The published widget: on the page the form was painted on, else in the published header, footer or panels. */
-    private static function findPublished(string $pagePId, string $widgetId): ?PluginPage {
-        if ($pagePId !== '') {
-            $widget = self::findIn(self::loadPage($pagePId)?->toPages(), $widgetId);
-            if ($widget !== null) {
-                return $widget;
-            }
+    private static function getPublishedWidget(array $widgetIds, array $families): ?PluginPage {
+        $pagePId = RequestQuery::postedValue(self::PAGE_FIELD, RequestQuery::matching('/^[A-Za-z0-9_.-]{1,128}$/')) ?? RouteResolver::refererPagePId();
+        $widget = $pagePId === '' ? null : WidgetLocator::findShown(PluginProperties::loadPageDocument($pagePId)?->toPages(), $widgetIds, $families);
+        if ($widget !== null) {
+            return $widget;
         }
         $chrome = new PublishedChrome(null);
         foreach (ChromeKind::cases() as $kind) {
             $document = $chrome->getDocument($kind);
-            if ($document === null) {
-                continue;
-            }
-            $widget = self::findIn(WidgetToPageTransformer::transform($document->widgetsFor($kind)), $widgetId);
+            $widget = $document === null ? null : WidgetLocator::findShown(WidgetToPageTransformer::transform($document->widgetsFor($kind)), $widgetIds, $families);
             if ($widget !== null) {
                 return $widget;
             }
@@ -187,35 +185,4 @@ final class CaptchaRule {
         return null;
     }
 
-    /**
-     * The page the form was sent from, recovered from the Referer as WidgetContentHandler does: the store paints the
-     * widgets in FWK's core Twig, which never gets the `mff_pagePId` global, so the field usually comes empty.
-     */
-    private static function refererPId(): string {
-        $referer = (string) ($_SERVER['HTTP_REFERER'] ?? '');
-        $route = $referer === '' ? null : RouteResolver::forPath($referer);
-        if (!$route instanceof Route) {
-            return '';
-        }
-        return SpecialPagePId::forRouteType((string) $route->getType()) ?? (string) $route->getId();
-    }
-
-    /** The published document of a page, by its pId or numeric id, as WidgetContentHandler reads it. */
-    private static function loadPage(string $pId): ?PageDocument {
-        $requests = new BatchRequests();
-        if (ctype_digit($pId)) {
-            Loader::service(Services::PAGE)->addGetPage($requests, self::LOOKUP_KEY, (int) $pId);
-        } else {
-            $params = new PageParametersGroup();
-            $params->setPId($pId);
-            Loader::service(Services::PAGE)->addGetPages($requests, self::LOOKUP_KEY, $params);
-        }
-        $result = BatchService::getInstance()->send($requests);
-        $response = $result[self::LOOKUP_KEY] ?? null;
-        $page = $response instanceof ElementCollection ? ($response->getItems()[0] ?? null) : $response;
-        if (!$page instanceof SdkPage) {
-            return null;
-        }
-        return PageDocument::fromJson($page->getLanguage()?->getPageContent());
-    }
 }

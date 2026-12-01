@@ -4,16 +4,18 @@ declare(strict_types=1);
 
 namespace Plugins\ComLogicommerceMagicfront\Core\Controllers\Traits;
 
+use FWK\Core\Resources\Loader;
 use FWK\Core\Resources\Utils;
 use FWK\Core\Theme\Theme;
+use FWK\Enums\TwigContentTypes;
 use FWK\Twig\TwigLoader;
 use Plugins\ComLogicommerceMagicfront\Controllers\Resources\Internal\PluginRoute\ComLogicommerceMagicfrontController;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetTypeCollector;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\ContextBuilder;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\PluginTwigBootstrap;
-use Plugins\ComLogicommerceMagicfront\Core\Twig\WidgetApi;
+use Plugins\ComLogicommerceMagicfront\Core\Twig\WidgetTemplateRenderer;
+use Plugins\ComLogicommerceMagicfront\Dtos\Widgets\WidgetTemplate;
 use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontControllerData;
-use Twig\Extension\SandboxExtension;
 
 /**
  * Shared widget → HTML rendering for plugin-route handlers: builds the widget Twig environment
@@ -72,6 +74,13 @@ trait WidgetTwigRenderingTrait {
         $controller->addWidgetTwigBaseExtensions($twig);
 
         $twigEnv  = $twig->getTwigEnvironment();
+        // The page's own Twig set: a widget refreshed on its own paints with what the page paints it with. The plugin
+        // route is a JSON controller, so its base set is JSON's, without the store's HTML functions and filters — among
+        // them FWK's `date` (TwigFunctionsHtml::localizedDateFilter, the store's time zone), which replaces Twig's. Both
+        // environments share the compiled-template cache: postMeta compiled by the page and run here called `date`
+        // with the other filter's signature, a TypeError, and the piece came out as «not shown» (03-11-2026).
+        Loader::twigFunctions(TwigContentTypes::HTML)->addFunctions($twigEnv);
+        Loader::twigExtensions(TwigContentTypes::HTML)->addExtensions($twigEnv);
         $pluginDir = Utils::getCamelFromSnake(ComLogicommerceMagicfrontController::PLUGIN_MODULE, '.');
         $pharPath = \Phar::running();
         if (strlen($pharPath) === 0) {
@@ -110,18 +119,14 @@ trait WidgetTwigRenderingTrait {
         if (empty($widgetTemplateList[$widgetType])) {
             throw new \Exception("Template not found in API response for widget type: {$widgetType}");
         }
-        // The widget's own template renders sandboxed, the same as in the widgets macro (WidgetSecurityPolicy).
-        // Created INSIDE the sandbox too: Twig checks a template's tags, filters and functions when it loads it.
-        $sandbox = $twigEnv->getExtension(SandboxExtension::class);
-        $wasSandboxed = $sandbox->isSandboxed();
-        $sandbox->enableSandbox();
-        try {
-            return $twigEnv->createTemplate($widgetTemplateList[$widgetType])
-                ->render($twigData + [WidgetApi::VARIABLE => WidgetApi::forEnvironment($twigEnv)]);
-        } finally {
-            if (!$wasSandboxed) {
-                $sandbox->disableSandbox();
-            }
-        }
+        // The same sandboxed render as the widgets macro (WidgetTemplateRenderer): a refused or broken template
+        // paints its empty marker and logs one line instead of failing the whole refresh.
+        return WidgetTemplateRenderer::render(
+            $twigEnv,
+            $widgetTemplateList[$widgetType],
+            $twigData,
+            $widgetType,
+            (string) ($twigData['widgetId'] ?? '')
+        );
     }
 }

@@ -120,6 +120,8 @@ class PageRelationResolver {
             $hasOwnCategoryId = $ownCategoryId !== null && $ownCategoryId !== '' && (int) $ownCategoryId !== 0;
             if (!$hasOwnCategoryId) {
                 $page->setProducts($products);
+                // The route's list is not MagicFront's sample: a block the canvas filled first loses its note (#9001).
+                $page->setCanvasSampleProducts(false);
             }
             $subItems = $page->getSubpages();
             if (!empty($subItems)) {
@@ -149,6 +151,64 @@ class PageRelationResolver {
             $subItems = $page->getSubpages();
             if (!empty($subItems)) {
                 self::attachCategoryFacets(new ElementCollection(['items' => $subItems]), $facets);
+            }
+        }
+    }
+
+    /**
+     * The featured-products blocks: they show the products of the category the merchant picks (`categoryId`), and with
+     * none picked their template paints empty cards. In the editor canvas those get MagicFront's sample products instead
+     * ({@see attachCanvasSampleProducts()}).
+     */
+    public const CANVAS_SAMPLE_PRODUCT_FAMILIES = ['featuredSlider', 'featuredGallery', 'featuredProduct'];
+
+    /**
+     * EDITOR CANVAS ONLY — the caller checks {@see RenderMode::isCanvasMode()}. A featured-products block
+     * ({@see CANVAS_SAMPLE_PRODUCT_FAMILIES}) with no category of its own and no product list after every other attach
+     * (on a category or product route it already has the route's) gets the sample's products as `page.products`, cut to
+     * its «Number of products» when it has one: its cards paint name and price instead of empty boxes (#6685), and
+     * `page.canvasSampleProducts` says they are the sample, so the block can tell the merchant to pick a category (#9001).
+     * The callers pass {@see canvasSampleProducts()}: products without photos, so no card looks configured.
+     * A block with a category keeps what the store gives it, even an empty list: that is what the shop will show.
+     *
+     * @param callable(): ?ElementCollection $sampleProducts called once, and only when a block needs it (the sample is a
+     *                                                       request to MagicFront)
+     */
+    public static function attachCanvasSampleProducts(?ElementCollection $pages, callable $sampleProducts): void {
+        $products = false;
+        self::attachCanvasSampleProductsTo($pages, static function () use (&$products, $sampleProducts): ?ElementCollection {
+            if ($products === false) {
+                $products = $sampleProducts();
+            }
+            return $products;
+        });
+    }
+
+    private static function attachCanvasSampleProductsTo(?ElementCollection $pages, callable $sampleProducts): void {
+        if ($pages === null) {
+            return;
+        }
+        foreach ($pages->getItems() as $page) {
+            if (!$page instanceof Page) {
+                continue;
+            }
+            $family = explode('@', (string) $page->getCustomType())[0];
+            $moduleSettings = $page->getModuleSettings();
+            $ownCategoryId = $moduleSettings['categoryId'] ?? null;
+            $hasOwnCategoryId = $ownCategoryId !== null && $ownCategoryId !== '' && (int) $ownCategoryId !== 0;
+            if (in_array($family, self::CANVAS_SAMPLE_PRODUCT_FAMILIES, true) && !$hasOwnCategoryId && $page->getProducts() === null) {
+                $products = $sampleProducts();
+                if ($products !== null) {
+                    $count = (int) ($moduleSettings['productCount'] ?? 0);
+                    $page->setProducts($count > 0
+                        ? new ElementCollection(['items' => array_slice($products->getItems(), 0, $count)])
+                        : $products);
+                    $page->setCanvasSampleProducts(true);
+                }
+            }
+            $subItems = $page->getSubpages();
+            if (!empty($subItems)) {
+                self::attachCanvasSampleProductsTo(new ElementCollection(['items' => $subItems]), $sampleProducts);
             }
         }
     }
@@ -285,9 +345,9 @@ class PageRelationResolver {
 
     /**
      * Attach account-widget data onto EVERY widget page (recursively into subpages) by calling the given
-     * Page setters. The single generic path behind every account data widget — {@see DataWidgetRegistry}
-     * builds the `setterName => value` map per widget type (e.g. orders → setOrders + setOrdersPagination),
-     * so the full-page render and the `widgetContent` AJAX endpoint share one recursion.
+     * Page setters. The single generic path behind the data the widgets read from the store's API —
+     * {@see \Plugins\ComLogicommerceMagicfront\Core\Providers\ServiceDataRegistry} hands `addService` the keys of a
+     * source — so the full-page render and the `widgetContent` AJAX endpoint share one recursion.
      *
      * @param array $assignments setterName => value to apply on each page
      */
@@ -339,6 +399,26 @@ class PageRelationResolver {
     public static function sampleTrail(array $sample): array {
         $trail = $sample['breadcrumb'] ?? null;
         return is_array($trail) ? array_values(array_filter($trail, 'is_array')) : [];
+    }
+
+    /**
+     * The category sample's products for {@see attachCanvasSampleProducts()}, WITHOUT their photos (#9001): with the
+     * sample's photos the canvas showed a block that looked configured and the shop painted it empty. Without them each
+     * card paints the same placeholder as an empty card, with the sample's name and price, as a store product without
+     * photos would.
+     */
+    public static function canvasSampleProducts(array $sample): ?ElementCollection {
+        $raw = $sample['products'] ?? null;
+        if (is_array($raw) && is_array($raw['items'] ?? null)) {
+            $raw['items'] = array_map(static function (mixed $item): mixed {
+                if (is_array($item)) {
+                    unset($item['mainImages'], $item['additionalImages']);
+                }
+                return $item;
+            }, $raw['items']);
+            $sample['products'] = $raw;
+        }
+        return self::sampleCollection($sample, 'products', Product::class);
     }
 
     /** One collection of the category sample (`{items, pagination}`) as the SDK ElementCollection a real route yields. */

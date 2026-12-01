@@ -62,10 +62,11 @@ class ProductController extends FWKProductController {
 
     protected function setBatchData(BatchRequests $requests): void {
         parent::setBatchData($requests);
+        // First: in the editor it reads the page's widgets, and the packs ask what the page carries (#4347).
+        $this->setMagicfrontBatchData($requests);
         $this->addBundleDefinitions($requests);
         $this->addComments($requests);
         $this->addProductCustomTags($requests);
-        $this->setMagicfrontBatchData($requests);
     }
 
     /** The commerce's PRODUCT custom-tag definitions — the only source of a tag's localized NAME
@@ -106,10 +107,21 @@ class ProductController extends FWKProductController {
     }
 
     private function addBundleDefinitions(BatchRequests $requests): void {
-        if (!self::getTheme()->getConfiguration()->getCommerce()->getShowBundles()) {
+        if (!$this->showsBundles()) {
             return;
         }
         Loader::service(Services::PRODUCT)->addGetBundleDefinitions($requests, self::BUNDLE_DEFINITIONS_KEY, $this->getRoute()->getId());
+    }
+
+    /**
+     * Whether this product page asks for its packs: when the page carries the packs block (productBundles, any version),
+     * the merchant's choice. A page without it does not ask (nothing would paint them). When the page is not known the
+     * packs are asked for. The store theme's `showBundles` no longer counts (the user's decision of 15-10, #6972: nothing
+     * in MagicFront depends on the theme configuration).
+     */
+    private function showsBundles(): bool {
+        $families = $this->pageWidgetFamilies();
+        return $families === null || $families->carries('productBundles');
     }
 
     private function addComments(BatchRequests $requests): void {

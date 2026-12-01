@@ -22,11 +22,17 @@ use Plugins\ComLogicommerceMagicfront\Core\Resources\MagicfrontToken;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\MagicfrontUtils;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\PageRelationResolver;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\AccountSample;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\BlogArticles;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\BlogSample;
+use Plugins\ComLogicommerceMagicfront\Core\Providers\BlogArticlesProvider;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RenderMode;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetTypeCollector;
 use Plugins\ComLogicommerceMagicfront\Core\Services\WidgetToPageTransformer;
+use Plugins\ComLogicommerceMagicfront\Core\Twig\Functions\MagicfrontTwigFunctions;
+use Plugins\ComLogicommerceMagicfront\Enums\ChromeKind;
 use Plugins\ComLogicommerceMagicfront\Dtos\Catalog\Page\Page as PluginPage;
 use Plugins\ComLogicommerceMagicfront\Enums\FunctionType;
+use Plugins\ComLogicommerceMagicfront\Enums\WidgetFamily;
 use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontControllerData;
 use Plugins\ComLogicommerceMagicfront\Enums\MagicfrontPageType;
 use Plugins\ComLogicommerceMagicfront\Enums\SampleSituationParam;
@@ -57,6 +63,9 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
     private ?array $checkoutSampleMemo = null;
     /** Per-request memo of `GET /samples/account`, shared by the widgets of one `getWidgets` batch. */
     private ?array $accountSampleMemo = null;
+
+    /** Per-request memo of `GET /samples/blog`, shared by the widgets of one `getWidgets` batch. */
+    private ?array $blogSampleMemo = null;
 
     /**
      * #1545: every node of the page, by id, read ONCE for a `getWidgets` batch (null = not read: single `getWidget`,
@@ -129,6 +138,7 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
                 $prepared[$widgetId] = $this->prepareOne($service, $pageId, $widgetId, $language, $situation);
                 $union += $prepared[$widgetId]['list'] ?? [];
             }
+            $this->markCategoryDropdown($service, $language, $union);
             $env     = $union !== [] ? $this->buildTwigEnvironment($controller, $union) : null;
             $widgets = [];
             foreach ($ids as $widgetId) {
@@ -138,7 +148,34 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
         }
         $widgetId = (string) $controller->getRequestParamValue(Parameters::WIDGET_ID, true);
         $prepared = $this->prepareOne($service, $pageId, $widgetId, $language, $situation);
+        $this->markCategoryDropdown($service, $language, $prepared['list'] ?? []);
         return json_encode(['data' => $this->finishOne($controller, $widgetId, $prepared, null, [])]);
+    }
+
+    /**
+     * A category menu refreshed alone opens the category dropdown panel when the commerce has one, as on the whole
+     * page (ChromeGlobals::addPanel): without it, every edit of the header repainted the menu with the dropdown inside
+     * each category, which is not what the store shows. Asked only when a category menu is being painted.
+     *
+     * @param array $templates the templates of the render, by key
+     */
+    private function markCategoryDropdown(WidgetsService $service, string $language, array $templates): void {
+        $menu = false;
+        foreach (array_keys($templates) as $key) {
+            if (WidgetTypeCollector::familyOf((string) $key) === 'categoryMenu') {
+                $menu = true;
+                break;
+            }
+        }
+        if (!$menu) {
+            return;
+        }
+        try {
+            MagicfrontTwigFunctions::setCategoryDropdownOn($service->getChromeDoc(ChromeKind::CategoryDropdown->value, $language, true) !== []);
+        } catch (\Throwable $e) {
+            // Without the answer the menu keeps its own dropdown, as before: a refresh never fails for it.
+            MagicfrontTwigFunctions::setCategoryDropdownOn(false);
+        }
     }
 
     /**
@@ -153,15 +190,18 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
             $instance = $this->instanceIndex[$widgetId] ?? $service->getPageWidgetInstanceById($pageId, $widgetId, $language);
             $widget   = $instance !== null ? WidgetToPageTransformer::transformSingle($instance) : null;
             $widget   = $this->resolveCatalogRelations($widget);
+            $this->linkCheckoutDocument($service, $pageId, $language, $widget);
+            $this->attachCanvasSampleProducts($service, $language, $widget, $situation);
             $this->attachProductSample($service, $pageId, $language, $widget, $situation);
             $this->attachCategorySample($service, $pageId, $language, $widget, $situation);
             $this->attachCheckoutSample($service, $pageId, $language, $widget, $situation);
             $this->attachAccountSample($service, $pageId, $language, $widget, $situation);
+            $this->attachBlogSample($service, $pageId, $language, $widget, $situation);
             $neededTypes = WidgetTypeCollector::templateKeysFromPages([$widget]);
             $templates   = $this->templatesFor($service, $neededTypes);
             $list        = $this->buildWidgetTemplateList($neededTypes, $templates);
             if ($widget !== null) {
-                ProviderRegistry::attachReferenced(new ElementCollection(['items' => [$widget]]), $list);
+                ProviderRegistry::attachReferenced(new ElementCollection(['items' => [$widget]]), $list, $this->rendersCanvas());
             }
             return [
                 'instance'  => $instance,
@@ -198,6 +238,15 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
         } catch (\Throwable $e) {
             return null;
         }
+    }
+
+    /** Gives a refreshed progress bar the page it lives on, so it paints the steps of that page's checkout. */
+    private function linkCheckoutDocument(WidgetsService $service, string $pageId, string $language, ?PluginPage $widget): void {
+        if ($widget === null || !in_array(WidgetFamily::CHECKOUT_PROGRESS, array_map([WidgetTypeCollector::class, 'familyOf'], WidgetTypeCollector::templateKeysFromPages([$widget])), true)) {
+            return;
+        }
+        $document = WidgetToPageTransformer::transform(new ElementCollection(['items' => $service->getPageWidgetInstances($pageId, $language)]));
+        WidgetToPageTransformer::linkDocument([$widget], $document?->getItems() ?? []);
     }
 
     /**
@@ -296,6 +345,26 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
     }
 
     /**
+     * Same rule as the full editor render (MagicfrontTrait::attachCanvasSampleProducts): a featured-products block with
+     * no category, refreshed alone in the canvas after an edit, gets the category sample's products without their photos,
+     * so its cards do not go back to empty boxes until the canvas reloads (#6685, #9001). On a category page the category
+     * sample, attached next, gives it the route's list (with photos) and takes the sample mark away, as in the full render.
+     * Never outside the canvas.
+     */
+    private function attachCanvasSampleProducts(WidgetsService $service, string $language, ?PluginPage $widget, array $situation = []): void {
+        if ($widget === null || !\Plugins\ComLogicommerceMagicfront\Core\Resources\RenderMode::isCanvasMode()) {
+            return;
+        }
+        PageRelationResolver::attachCanvasSampleProducts(
+            new ElementCollection(['items' => [$widget]]),
+            function () use ($service, $language, $situation): ?ElementCollection {
+                $this->categorySampleMemo ??= $service->getSample(MagicfrontPageType::SAMPLE_KIND[MagicfrontPageType::CATEGORY], $language, $situation);
+                return PageRelationResolver::canvasSampleProducts($this->categorySampleMemo);
+            }
+        );
+    }
+
+    /**
      * The per-widget refresh is an editor-only path with no route product, so a product-detail widget
      * (`page.product`) re-rendered after an edit would paint EMPTY and vanish from the canvas. Same rule
      * as the full editor render (MagicfrontTrait::routeProduct): on a PRODUCT page the widget gets
@@ -322,7 +391,7 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
     /**
      * Same rule as {@see attachProductSample()} for a BASKET or CHECKOUT page: the full editor render paints MagicFront's
      * sample checkout ({@see CheckoutSample}), so a checkout widget refreshed alone gets the same view models
-     * (`page.checkoutBasket`, `page.basketContent`…); the session basket follows in {@see sharedFor()}.
+     * (`page.service.checkoutBasket`, `page.basketContent`…); the session basket follows in {@see sharedFor()}.
      */
     private function attachCheckoutSample(WidgetsService $service, string $pageId, string $language, ?PluginPage $widget, array $situation = []): void {
         $this->pageTypeMemo ??= $service->getPageFacts($pageId)->getPageType();
@@ -377,6 +446,32 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
         AccountSample::attach(new ElementCollection(['items' => [$widget]]), $this->accountSampleMemo);
     }
 
+    /**
+     * Same rule as the full editor render (MagicfrontTrait::attachBlogSample / attachBlogSampleArticles) for a blog piece
+     * refreshed alone in the canvas: on a blog page it gets the blog sample, and «Artículos» on any other page the
+     * sample's posts — the refresh runs no provider and asks the API for nothing (contract rule 3). Like the product
+     * sample, a refresh does not know the route: on a real post chosen in the editor, the refreshed piece shows the
+     * sample until the canvas reloads.
+     */
+    private function attachBlogSample(WidgetsService $service, string $pageId, string $language, ?PluginPage $widget, array $situation = []): void {
+        if ($widget === null || !RenderMode::isCanvasMode()) {
+            return;
+        }
+        $this->pageTypeMemo ??= $service->getPageFacts($pageId)->getPageType();
+        $collection = new ElementCollection(['items' => [$widget]]);
+        $blogPage   = isset(MagicfrontPageType::BLOG_ROUTE[$this->pageTypeMemo]);
+        $instances  = BlogArticles::instances([$widget]);
+        if (!$blogPage && $instances === []) {
+            return;
+        }
+        $this->blogSampleMemo ??= $service->getSample(MagicfrontPageType::SAMPLE_KIND[MagicfrontPageType::BLOG_HOME], $language, $situation);
+        if ($blogPage) {
+            BlogSample::attach($collection, $this->blogSampleMemo, $this->pageTypeMemo, BlogArticlesProvider::homeUrl());
+            return;
+        }
+        BlogSample::attachArticles($instances, $this->blogSampleMemo, BlogArticlesProvider::homeUrl());
+    }
+
     // ─── Rendering ────────────────────────────────────────────────────────────
 
     /** The whole-page macro's default permission map (widgets.html.twig). */
@@ -418,6 +513,8 @@ class GetWidgetHandler extends AbstractCustomizeHandler {
             // since a widget refreshed alone has no page-level permission override, and no repeated-card index.
             'permission'      => self::DEFAULT_PERMISSION,
             'repeatIndex'     => null,
+            // The same local the widgets macro passes (categoryMenu@3 opens the category dropdown panel with it).
+            'mffCategoryDropdownOn' => MagicfrontTwigFunctions::categoryDropdownOn(),
         ]);
 
         return $this->wrapWithMarkers($widgetId, $widgetType, $html, $widget->getDraftId(), $widget->getSlotId());

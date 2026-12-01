@@ -24,8 +24,6 @@ abstract class AvailablePagesValue extends Enum {
 
     public const ACCOUNT = 'ACCOUNT_MODULE';
 
-    public const BASKET = 'BASKET_MODULE';
-
     public const CHECKOUT = 'CHECKOUT_MODULE';
 
     public const BLOG_HOME = 'BLOG_HOME_MODULE';
@@ -46,7 +44,6 @@ abstract class AvailablePagesValue extends Enum {
         self::CATEGORY => 'CATEGORY',
         self::PRODUCT => 'PRODUCT',
         self::ACCOUNT => 'ACCOUNT',
-        self::BASKET => 'CHECKOUT_BASKET',
         self::CHECKOUT => 'CHECKOUT',
         self::BLOG_HOME => 'BLOG_HOME',
         self::BLOG_CATEGORY => 'BLOG_CATEGORY',

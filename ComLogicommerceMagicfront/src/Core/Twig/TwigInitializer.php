@@ -99,7 +99,7 @@ class TwigInitializer implements PluginTwigInitializer {
                 $globals->addPanel($kind, $editor->getPanel($kind, $published));
             }
         } else {
-            $pageChrome = PublishedChrome::getPageChrome($controllerData);
+            $pageChrome = PublishedChrome::getPageChrome($controllerData, $routeType);
             Utils::addTimerDebugFlag('ti-chrome', Timer::START_SUFFIX);
             foreach ($regions as $kind) {
                 $globals->addRegion($kind, $published->getRegion($kind, $pageChrome));

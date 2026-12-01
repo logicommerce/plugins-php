@@ -29,6 +29,12 @@ trait MagicfrontPageTrait {
     protected ?Filter $categoryFacets = null;
 
     /**
+     * True when `products` is MagicFront's sample, put in the editor canvas on a featured-products block with no
+     * category (`page.canvasSampleProducts`, #9001): the block says so with an editor note. False everywhere else.
+     */
+    protected bool $canvasSampleProducts = false;
+
+    /**
      * The single product of a product-detail (ficha) route, attached to EVERY
      * widget page on that route so the product-detail widgets read it as
      * `page.product` (the raw SDK Product DTO) — the singular analogue of
@@ -74,68 +80,23 @@ trait MagicfrontPageTrait {
     /** The routed product's approved comments (SDK Comment[]) for the productComments widget list. */
     protected array $comments = [];
 
-    /** The logged-in account's serialized order history for the orders widget (`page.orders`), or [] otherwise. */
-    protected array $orders = [];
-
-    /** The orders widget raw pagination (`page.ordersPagination` = {page, totalPages}), or [] otherwise. */
-    protected array $ordersPagination = [];
-
-    protected array $ordersAccountNames = [];
-
-    /** The raw shopping-list rows collection for the shoppingList widget (`page.shoppingListRows` = {items, products, bundles, pagination}), or [] otherwise. */
-    protected array $shoppingListRows = [];
-
-    /** The raw save-for-later rows collection for the saveForLaterSlider widget (`page.saveForLaterRows` = {items, products, bundles, pagination}), or [] otherwise. */
-    protected array $saveForLaterRows = [];
-
-    /** The account's raw shopping lists for the shoppingList widget (`page.shoppingLists` = [{id, name, defaultOne, …}, …]), or [] otherwise. */
-    protected array $shoppingLists = [];
-
-    /** The account's raw reward-point balances for the rewardPoints widget (`page.rewardPoints` = {items:[{language, earned, redeemed, pending, availables}, …]}), or [] otherwise. */
-    protected array $rewardPoints = [];
-
     /** Custom tag DEFINITIONS namespaced BY TYPE (`page.customTags.account` = {items:[…]}), or [] otherwise. */
     protected array $customTags = [];
 
     /**
-     * The order the account's order detail section shows (`page.orderDetail` = LogiCommerce's rich order + id, invoices,
-     * rmas; see {@see \Plugins\ComLogicommerceMagicfront\Core\OrderDetail\OrderDetailService}), or [] when
-     * there is none to show. Whether it came is `'orderDetail' in page.loadedData`, never the emptiness of this.
-     */
-    protected array $orderDetail = [];
-
-    /** The account's raw RMA list for the rmas widget (`page.rmas` = {items:[{id, documentNumber, date, status, substatus, returns}, …]}), or [] otherwise. */
-    protected array $rmas = [];
-
-    /**
-     * The account's «saved for later» rows for the saveForLater widget (`page.saveForLater` = the base theme's rich
-     * rows, {@see \FWK\Dtos\User\SaveForLaterListRow}: id, quantity, addedDate, reference and item — the product or
-     * the bundle with its products; see {@see \Plugins\ComLogicommerceMagicfront\Core\SaveForLater\SaveForLaterService}),
-     * or [] otherwise.
-     */
-    protected array $saveForLater = [];
-
-    /** The account's raw stock-alert subscriptions for the stockAlerts widget (`page.stockAlerts` = {items:[{id, email, subscriptionDate, product}, …]}), or [] otherwise. */
-    protected array $stockAlerts = [];
-
-    /** The account's raw subscriptions for the subscriptions widget (`page.subscriptions` = {items:[{email, subscriptionType, verified, active, subscriptionDate}, …]}), or [] otherwise. */
-    protected array $subscriptions = [];
-
-    /** The account's FRESH invoicing addresses for the addressBook widget (`page.invoicingAddresses`), fetched per render so set-default/add/edit/delete reflect on refresh. */
-    protected array $invoicingAddresses = [];
-
-    /** The account's FRESH shipping addresses for the addressBook widget (`page.shippingAddresses`). */
-    protected array $shippingAddresses = [];
-
-    /**
      * The data widgets' data this request really attached (`page.loadedData` = ['orders', 'addressBook', …]), by the
-     * data widget's type. Every getter above has a default, and Twig counts a property as defined as soon as its getter
-     * exists: `page.orders is defined` holds even when nothing was fetched. A piece that must tell «not loaded» (paint
+     * data type ({@see \Plugins\ComLogicommerceMagicfront\Core\Providers\ServiceDataRegistry}). A piece that must tell «not loaded» (paint
      * nothing in the store, its own example in the canvas) from «loaded and empty» (its empty text) reads this list:
      * `page.loadedData is defined and 'orders' in page.loadedData` (the account pieces, E22). With an older plugin the
      * list does not exist, so the piece paints nothing.
      */
     protected array $loadedData = [];
+
+    /** What was fetched from the store's API for the widgets (`page.service.<key>`), or the editor's sample. */
+    protected array $service = [];
+
+    /** The parameters each `page.service.<key>` was asked with (`page.serviceRequest.<key>`), as the API received them. */
+    protected array $serviceRequest = [];
 
     /**
      * Who is looking at the account page in the editor canvas (`page.accountViewer` = {firstName, lastName,
@@ -144,52 +105,22 @@ trait MagicfrontPageTrait {
      */
     protected ?array $accountViewer = null;
 
-    /** The account's payment cards grouped by plugin for the paymentCards widget (`page.paymentCards` = {groups:[{pluginId, module, tokens:[…]}, …]}), or [] otherwise. */
-    protected array $paymentCards = [];
-
-    /** Sales-agent customer list for the salesAgentCustomers widget (`page.salesAgentCustomers` = {items, pagination, salesAgentId, request}), or [] otherwise. */
-    protected array $salesAgentCustomers = [];
-
-    /** Sales-agent sales list + summary for the salesAgentSales widget (`page.salesAgentSales` = {items, totals, pagination, request}), or [] otherwise. */
-    protected array $salesAgentSales = [];
-
-    /** The account's redeemable vouchers for the voucherCodes widget (`page.voucherCodes` = {items:[{code, availableBalance, expirationDate}, …]}), or [] otherwise. */
-    protected array $voucherCodes = [];
-
     protected array $checkout = [];
 
-    /** The basket's linked-product sections for the checkoutLinkeds widget (`page.checkoutLinkeds` = {items:[{sectionId, name, products:[…]}, …]}), or [] off the checkout route. */
-    protected array $checkoutLinkeds = [];
+    /** The screen key of the checkout page this request paints. */
+    protected string $checkoutScreen = '';
 
-    /** The basket's selectable-gift groups for the checkoutSelectableGifts widget (`page.checkoutSelectableGifts` = {discountId: {items:[…], discount:{name, maxGiftUnitsRemaining, …}}}), or [] off the checkout route. */
-    protected array $checkoutSelectableGifts = [];
+    /** The confirmOrder macro arguments of the confirm order page. */
+    protected array $confirmOrder = [];
 
-    /** The basket's payment systems for the checkoutPayments widget (`page.checkoutPayments` = {items:[…]}), merged with their plugin properties, or [] off the checkout route. */
-    protected array $checkoutPayments = [];
+    /** The order of the confirm order page in the basket's shape ({@see \Plugins\ComLogicommerceMagicfront\Core\Checkout\OrderBasket}). */
+    protected array $orderBasket = [];
 
-    /** The deliveries VIEW-MODEL for the checkoutShippings widget (`page.checkoutShippings`, as FWK's BasketViewHelper::deliveriesMacro builds it), or [] off the checkout route. */
-    protected array $checkoutShippings = [];
-
-    /** The basket-rows VIEW-MODEL for the checkoutBasket widget (`page.checkoutBasket`, as FWK's BasketViewHelper::basketContentMacro builds it), or [] off the checkout route. */
-    protected array $checkoutBasket = [];
-
-    /** The same basketContentMacro VIEW-MODEL, for the standalone checkoutWarnings widget (`page.checkoutWarnings`). */
-    protected array $checkoutWarnings = [];
-
-    /** The end-order button STATE for the checkoutPlaceOrder widget (`page.checkoutPlaceOrder`, as FWK's BasketViewHelper::buttonsMacro builds it), or [] off the checkout route. */
-    protected array $checkoutPlaceOrder = [];
-
-    /** OAUTH plugins for the accountLogin widget's social sign-in block (`page.accountLogin`), or [] when the commerce enables none. */
-    protected array $accountLogin = [];
+    /** The data of the denied order page ({@see \Plugins\ComLogicommerceMagicfront\Core\Checkout\DeniedOrder::getData()}). */
+    protected array $deniedOrder = [];
 
     /** The visitor's live basket for the basketContent widget (`page.basket` = the SDK Basket serialized as-is: items, totals, basketWarnings, …), or [] otherwise. */
     protected array $basket = [];
-
-    /** The account's own registered-user record for the registeredUserData widget (`page.registeredUserData` = {data:{account, registeredUser, accountAlias, master, status, job, role, …}}), or [] otherwise. */
-    protected array $registeredUserData = [];
-
-    /** The account's own registered-user profile for the registeredUserProfile widget (`page.registeredUserProfile` = {data:{registeredUser:{gender, firstName, …, birthday}, account}, legal:{privacyHref, …}}), or [] otherwise. */
-    protected array $registeredUserProfile = [];
 
     /**
      * The product-detail route's bundle definitions (the singular analogue of `product`), attached
@@ -205,6 +136,9 @@ trait MagicfrontPageTrait {
 
     /** Single route item — the current blog post / blog category (page.post / page.blogCategory). */
     protected mixed $post = null;
+
+    /** The account record a card's pieces read (page.record): set by mff_api.recordSlotFor around each card. */
+    protected mixed $record = null;
 
     protected mixed $blogCategory = null;
 
@@ -232,6 +166,43 @@ trait MagicfrontPageTrait {
     protected ?ElementCollection $blogComments = null;
 
     /**
+     * The blog data of E31 (#5937, contract `blog-5703/contrato.md` §2). Null = not given — an older plugin, or the
+     * piece that reads it is not on the page —, so a piece asks `is not null` and paints what it can without it.
+     */
+    protected ?array $blogPagination = null;
+
+    /** «Artículos» (blogListing): this instance's posts and what they come from (`{name, url}`); set on the instance only. */
+    protected ?ElementCollection $blogArticles = null;
+
+    protected ?array $blogArticlesSource = null;
+
+    protected ?string $blogQuery = null;
+
+    /** `{fromDate, toDate}` of the archive month being listed, or null. */
+    protected ?array $blogDateRange = null;
+
+    protected ?string $blogHomeUrl = null;
+
+    /** `[{year, month, url}]`, the months with posts, newest first. */
+    protected ?array $blogArchive = null;
+
+    protected ?ElementCollection $blogBloggers = null;
+
+    /** The post's related posts (BlogPost[]) and products (Product[]). */
+    protected ?array $blogRelatedPosts = null;
+
+    protected ?array $blogRelatedProducts = null;
+
+    /** Where and how the post's comment form posts (`{action, postId, captcha, commentsMode, requiresLogin}`). */
+    protected ?array $blogCommentForm = null;
+
+    /** The post's action routes (`{rateUrl, likeUrl, dislikeUrl, hitUrl, commentsUrl}`). */
+    protected ?array $blogPostActions = null;
+
+    /** The subtitles of the post's text (`[{level, id, text}]`, {@see \Plugins\ComLogicommerceMagicfront\Core\Resources\BlogPostToc}). */
+    protected ?array $postToc = null;
+
+    /**
      * Single category exposed as page.category: the raw SDK Category on a catalog category-detail
      * route, or the blog category on a blog route (entityName-bound headings). Null off both / in
      * the editor preview → widgets render their inline mock. Its product LIST goes to page.products.
@@ -254,6 +225,9 @@ trait MagicfrontPageTrait {
 
     /** Widget types of every ancestor, root first, so a widget can adapt to the container it was dropped in. */
     protected array $ancestorTypes = [];
+
+    /** The top-level widgets of the document this widget was read in, so a widget can read a sibling's data. */
+    protected array $documentPages = [];
 
     /** Free container flag from the Magic Front API (template acceptsChildren); the macro emits data-mff-container. */
     protected ?bool $acceptsChildren = null;
@@ -326,6 +300,14 @@ trait MagicfrontPageTrait {
 
     public function setCategoryFacets(?Filter $categoryFacets): void {
         $this->categoryFacets = $categoryFacets;
+    }
+
+    public function getCanvasSampleProducts(): bool {
+        return $this->canvasSampleProducts;
+    }
+
+    public function setCanvasSampleProducts(bool $canvasSampleProducts): void {
+        $this->canvasSampleProducts = $canvasSampleProducts;
     }
 
     /** The route's product-detail product (raw SDK Product), or null off a product route. */
@@ -437,6 +419,26 @@ trait MagicfrontPageTrait {
         $this->loadedData[$type] = true;
     }
 
+    /** @return array what was fetched from the store's API for this render ({@see self::$service}), by key. */
+    public function getService(): array {
+        return $this->service;
+    }
+
+    /** Adds $values (key => data) to {@see self::$service}. */
+    public function addService(array $values): void {
+        $this->service = array_merge($this->service, $values);
+    }
+
+    /** @return array the parameters each key of {@see self::$service} was asked with, by key. */
+    public function getServiceRequest(): array {
+        return $this->serviceRequest;
+    }
+
+    /** Adds $values (key => parameters) to {@see self::$serviceRequest}. */
+    public function addServiceRequest(array $values): void {
+        $this->serviceRequest = array_merge($this->serviceRequest, $values);
+    }
+
     /** Who is looking at the account page in the canvas ({@see self::$accountViewer}), or null. */
     public function getAccountViewer(): ?array {
         return $this->accountViewer;
@@ -446,14 +448,7 @@ trait MagicfrontPageTrait {
         $this->accountViewer = $accountViewer;
     }
 
-    /** The logged-in account's serialized order history for the orders widget, or [] otherwise. */
-    public function getOrders(): array {
-        return $this->orders;
-    }
 
-    public function setOrders(array $orders): void {
-        $this->orders = $orders;
-    }
 
     public function getCheckout(): array {
         return $this->checkout;
@@ -463,105 +458,53 @@ trait MagicfrontPageTrait {
         $this->checkout = $checkout;
     }
 
-    public function getCheckoutLinkeds(): array {
-        return $this->checkoutLinkeds;
+    public function getCheckoutScreen(): string {
+        return $this->checkoutScreen;
     }
 
-    public function setCheckoutLinkeds(array $checkoutLinkeds): void {
-        $this->checkoutLinkeds = $checkoutLinkeds;
+    public function setCheckoutScreen(string $checkoutScreen): void {
+        $this->checkoutScreen = $checkoutScreen;
     }
 
-    public function getCheckoutSelectableGifts(): array {
-        return $this->checkoutSelectableGifts;
+    public function getConfirmOrder(): array {
+        return $this->confirmOrder;
     }
 
-    public function setCheckoutSelectableGifts(array $checkoutSelectableGifts): void {
-        $this->checkoutSelectableGifts = $checkoutSelectableGifts;
+    public function setConfirmOrder(array $confirmOrder): void {
+        $this->confirmOrder = $confirmOrder;
     }
 
-    /**
-     * @return array
-     */
-    public function getCheckoutPayments(): array {
-        return $this->checkoutPayments;
+    public function getOrderBasket(): array {
+        return $this->orderBasket;
     }
 
-    /**
-     * @param array $checkoutPayments
-     */
-    public function setCheckoutPayments(array $checkoutPayments): void {
-        $this->checkoutPayments = $checkoutPayments;
+    public function setOrderBasket(array $orderBasket): void {
+        $this->orderBasket = $orderBasket;
     }
 
-    /**
-     * @return array
-     */
-    public function getCheckoutShippings(): array {
-        return $this->checkoutShippings;
+    public function getDeniedOrder(): array {
+        return $this->deniedOrder;
     }
 
-    /**
-     * @param array $checkoutShippings
-     */
-    public function setCheckoutShippings(array $checkoutShippings): void {
-        $this->checkoutShippings = $checkoutShippings;
+    public function setDeniedOrder(array $deniedOrder): void {
+        $this->deniedOrder = $deniedOrder;
     }
 
-    /**
-     * @return array
-     */
-    public function getCheckoutBasket(): array {
-        return $this->checkoutBasket;
-    }
 
-    /**
-     * @param array $checkoutBasket
-     */
-    public function setCheckoutBasket(array $checkoutBasket): void {
-        $this->checkoutBasket = $checkoutBasket;
-    }
 
-    /**
-     * @return array
-     */
-    public function getCheckoutWarnings(): array {
-        return $this->checkoutWarnings;
-    }
 
-    /**
-     * @param array $checkoutWarnings
-     */
-    public function setCheckoutWarnings(array $checkoutWarnings): void {
-        $this->checkoutWarnings = $checkoutWarnings;
-    }
 
-    /**
-     * @return array
-     */
-    public function getAccountLogin(): array {
-        return $this->accountLogin;
-    }
 
-    /**
-     * @param array $accountLogin
-     */
-    public function setAccountLogin(array $accountLogin): void {
-        $this->accountLogin = $accountLogin;
-    }
 
-    /**
-     * @return array
-     */
-    public function getCheckoutPlaceOrder(): array {
-        return $this->checkoutPlaceOrder;
-    }
 
-    /**
-     * @param array $checkoutPlaceOrder
-     */
-    public function setCheckoutPlaceOrder(array $checkoutPlaceOrder): void {
-        $this->checkoutPlaceOrder = $checkoutPlaceOrder;
-    }
+
+
+
+
+
+
+
+
 
     public function getBasket(): array {
         return $this->basket;
@@ -571,76 +514,21 @@ trait MagicfrontPageTrait {
         $this->basket = $basket;
     }
 
-    public function getInvoicingAddresses(): array {
-        return $this->invoicingAddresses;
-    }
 
-    public function setInvoicingAddresses(array $invoicingAddresses): void {
-        $this->invoicingAddresses = $invoicingAddresses;
-    }
 
-    public function getShippingAddresses(): array {
-        return $this->shippingAddresses;
-    }
 
-    public function setShippingAddresses(array $shippingAddresses): void {
-        $this->shippingAddresses = $shippingAddresses;
-    }
 
-    /** The orders widget raw pagination ({page, totalPages}), or [] otherwise. */
-    public function getOrdersPagination(): array {
-        return $this->ordersPagination;
-    }
 
-    public function setOrdersPagination(array $ordersPagination): void {
-        $this->ordersPagination = $ordersPagination;
-    }
 
-    public function getOrdersAccountNames(): array {
-        return $this->ordersAccountNames;
-    }
 
-    public function setOrdersAccountNames(array $ordersAccountNames): void {
-        $this->ordersAccountNames = $ordersAccountNames;
-    }
 
-    /** The raw shopping-list rows collection ({items, products, bundles, pagination}) for the shoppingList widget, or [] otherwise. */
-    public function getShoppingListRows(): array {
-        return $this->shoppingListRows;
-    }
 
-    public function setShoppingListRows(array $shoppingListRows): void {
-        $this->shoppingListRows = $shoppingListRows;
-    }
 
-    /**
-     * @return array
-     */
-    public function getSaveForLaterRows(): array {
-        return $this->saveForLaterRows;
-    }
 
-    public function setSaveForLaterRows(array $saveForLaterRows): void {
-        $this->saveForLaterRows = $saveForLaterRows;
-    }
 
-    /** The account's raw shopping lists ([{id, name, defaultOne, …}, …]) for the shoppingList widget, or [] otherwise. */
-    public function getShoppingLists(): array {
-        return $this->shoppingLists;
-    }
 
-    public function setShoppingLists(array $shoppingLists): void {
-        $this->shoppingLists = $shoppingLists;
-    }
 
-    /** The account's raw reward-point balances ({items:[…]}) for the rewardPoints widget, or [] otherwise. */
-    public function getRewardPoints(): array {
-        return $this->rewardPoints;
-    }
 
-    public function setRewardPoints(array $rewardPoints): void {
-        $this->rewardPoints = $rewardPoints;
-    }
 
     /**
      * Custom tag DEFINITIONS, namespaced by {@see \SDK\Enums\CustomTagType} in lowerCamel:
@@ -668,104 +556,27 @@ trait MagicfrontPageTrait {
         $this->customTags = array_replace($this->customTags, $customTags);
     }
 
-    /** The account's raw RMA list ({items:[…]}) for the rmas widget, or [] otherwise. */
-    public function getRmas(): array {
-        return $this->rmas;
-    }
 
-    public function setRmas(array $rmas): void {
-        $this->rmas = $rmas;
-    }
 
-    /** The order the account's order detail section shows, or [] when there is none to show. */
-    public function getOrderDetail(): array {
-        return $this->orderDetail;
-    }
 
-    public function setOrderDetail(array $orderDetail): void {
-        $this->orderDetail = $orderDetail;
-    }
 
-    /** The account's «saved for later» rows, resolved, each with its product or bundle in `item`, or [] otherwise. */
-    public function getSaveForLater(): array {
-        return $this->saveForLater;
-    }
 
-    public function setSaveForLater(array $saveForLater): void {
-        $this->saveForLater = $saveForLater;
-    }
 
-    /** The account's raw stock-alert subscriptions ({items:[…]}) for the stockAlerts widget, or [] otherwise. */
-    public function getStockAlerts(): array {
-        return $this->stockAlerts;
-    }
 
-    public function setStockAlerts(array $stockAlerts): void {
-        $this->stockAlerts = $stockAlerts;
-    }
 
-    /** The account's raw subscriptions ({items:[…]}) for the subscriptions widget, or [] otherwise. */
-    public function getSubscriptions(): array {
-        return $this->subscriptions;
-    }
 
-    public function setSubscriptions(array $subscriptions): void {
-        $this->subscriptions = $subscriptions;
-    }
 
-    /** The account's payment cards grouped by plugin ({groups:[…]}) for the paymentCards widget, or [] otherwise. */
-    public function getPaymentCards(): array {
-        return $this->paymentCards;
-    }
 
-    public function setPaymentCards(array $paymentCards): void {
-        $this->paymentCards = $paymentCards;
-    }
 
-    /** Sales-agent customer list ({items, pagination, salesAgentId, request}) for the salesAgentCustomers widget, or [] otherwise. */
-    public function getSalesAgentCustomers(): array {
-        return $this->salesAgentCustomers;
-    }
 
-    public function setSalesAgentCustomers(array $salesAgentCustomers): void {
-        $this->salesAgentCustomers = $salesAgentCustomers;
-    }
 
-    /** Sales-agent sales list + summary ({items, totals, pagination, request}) for the salesAgentSales widget, or [] otherwise. */
-    public function getSalesAgentSales(): array {
-        return $this->salesAgentSales;
-    }
 
-    public function setSalesAgentSales(array $salesAgentSales): void {
-        $this->salesAgentSales = $salesAgentSales;
-    }
 
-    /** The account's redeemable vouchers ({items:[…]}) for the voucherCodes widget, or [] otherwise. */
-    public function getVoucherCodes(): array {
-        return $this->voucherCodes;
-    }
 
-    public function setVoucherCodes(array $voucherCodes): void {
-        $this->voucherCodes = $voucherCodes;
-    }
 
-    /** The account's own registered-user record ({data:{…}}) for the registeredUserData widget, or [] otherwise. */
-    public function getRegisteredUserData(): array {
-        return $this->registeredUserData;
-    }
 
-    public function setRegisteredUserData(array $registeredUserData): void {
-        $this->registeredUserData = $registeredUserData;
-    }
 
-    /** The account's own registered-user profile ({data:{…}, legal:{…}}) for the registeredUserProfile widget, or [] otherwise. */
-    public function getRegisteredUserProfile(): array {
-        return $this->registeredUserProfile;
-    }
 
-    public function setRegisteredUserProfile(array $registeredUserProfile): void {
-        $this->registeredUserProfile = $registeredUserProfile;
-    }
 
     /** The route's product bundle definitions, or null off a product route. */
     public function getProductBundles(): ?BundleDefinitionsWithGroupings {
@@ -798,6 +609,14 @@ trait MagicfrontPageTrait {
 
     public function setPost(mixed $post): void {
         $this->post = $post;
+    }
+
+    public function getRecord(): mixed {
+        return $this->record;
+    }
+
+    public function setRecord(mixed $record): void {
+        $this->record = $record;
     }
 
     public function getBlogCategory(): mixed {
@@ -878,6 +697,110 @@ trait MagicfrontPageTrait {
 
     public function setBlogComments(?ElementCollection $blogComments): void {
         $this->blogComments = $blogComments;
+    }
+
+    public function getBlogPagination(): ?array {
+        return $this->blogPagination;
+    }
+
+    public function setBlogPagination(?array $blogPagination): void {
+        $this->blogPagination = $blogPagination;
+    }
+
+    public function getBlogArticles(): ?ElementCollection {
+        return $this->blogArticles;
+    }
+
+    public function setBlogArticles(?ElementCollection $blogArticles): void {
+        $this->blogArticles = $blogArticles;
+    }
+
+    public function getBlogArticlesSource(): ?array {
+        return $this->blogArticlesSource;
+    }
+
+    public function setBlogArticlesSource(?array $blogArticlesSource): void {
+        $this->blogArticlesSource = $blogArticlesSource;
+    }
+
+    public function getBlogQuery(): ?string {
+        return $this->blogQuery;
+    }
+
+    public function setBlogQuery(?string $blogQuery): void {
+        $this->blogQuery = $blogQuery;
+    }
+
+    public function getBlogDateRange(): ?array {
+        return $this->blogDateRange;
+    }
+
+    public function setBlogDateRange(?array $blogDateRange): void {
+        $this->blogDateRange = $blogDateRange;
+    }
+
+    public function getBlogHomeUrl(): ?string {
+        return $this->blogHomeUrl;
+    }
+
+    public function setBlogHomeUrl(?string $blogHomeUrl): void {
+        $this->blogHomeUrl = $blogHomeUrl;
+    }
+
+    public function getBlogArchive(): ?array {
+        return $this->blogArchive;
+    }
+
+    public function setBlogArchive(?array $blogArchive): void {
+        $this->blogArchive = $blogArchive;
+    }
+
+    public function getBlogBloggers(): ?ElementCollection {
+        return $this->blogBloggers;
+    }
+
+    public function setBlogBloggers(?ElementCollection $blogBloggers): void {
+        $this->blogBloggers = $blogBloggers;
+    }
+
+    public function getBlogRelatedPosts(): ?array {
+        return $this->blogRelatedPosts;
+    }
+
+    public function setBlogRelatedPosts(?array $blogRelatedPosts): void {
+        $this->blogRelatedPosts = $blogRelatedPosts;
+    }
+
+    public function getBlogRelatedProducts(): ?array {
+        return $this->blogRelatedProducts;
+    }
+
+    public function setBlogRelatedProducts(?array $blogRelatedProducts): void {
+        $this->blogRelatedProducts = $blogRelatedProducts;
+    }
+
+    public function getBlogCommentForm(): ?array {
+        return $this->blogCommentForm;
+    }
+
+    public function setBlogCommentForm(?array $blogCommentForm): void {
+        $this->blogCommentForm = $blogCommentForm;
+    }
+
+    public function getBlogPostActions(): ?array {
+        return $this->blogPostActions;
+    }
+
+    public function setBlogPostActions(?array $blogPostActions): void {
+        $this->blogPostActions = $blogPostActions;
+    }
+
+    public function getPostToc(): ?array {
+        return $this->postToc;
+    }
+
+    public function setPostToc(?array $postToc): void {
+        $this->postToc = $postToc;
     }
 
     public function getCategory(): mixed {
@@ -966,6 +889,14 @@ trait MagicfrontPageTrait {
 
     public function getAncestorTypes(): array {
         return $this->ancestorTypes;
+    }
+
+    public function setDocumentPages(array $documentPages): void {
+        $this->documentPages = $documentPages;
+    }
+
+    public function getDocumentPages(): array {
+        return $this->documentPages;
     }
 
     public function setAcceptsChildren(?bool $acceptsChildren): void {

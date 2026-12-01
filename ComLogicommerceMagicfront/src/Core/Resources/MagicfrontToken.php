@@ -25,6 +25,9 @@ class MagicfrontToken {
 
     public const MF_TOKEN = 'mfToken';
 
+    /** Seconds a token still counts after its `exp`, for the clock difference between the store and the API. */
+    private const CLOCK_LEEWAY = 60;
+
     /**
      * The token this request authenticates with: of the cookie's and the URL's, the one that expires LATER.
      *
@@ -36,7 +39,7 @@ class MagicfrontToken {
      */
     public static function getToken(): ?string {
         $cookie = Cookie::get(self::MF_TOKEN);
-        $cookie = is_string($cookie) && $cookie !== '' ? $cookie : null;
+        $cookie = is_string($cookie) ? self::usable($cookie) : null;
         // The cookie is only persisted inside the canvas iframe, so a standalone preview request (top document)
         // authenticates itself from its own query token.
         $param = self::queryToken();
@@ -46,9 +49,19 @@ class MagicfrontToken {
         return self::expiresAt($param) >= self::expiresAt($cookie) ? $param : $cookie;
     }
 
-    /** The token the URL carries (`?mfToken=`), untouched, or null. */
+    /** The token the URL carries (`?mfToken=`), untouched, or null when there is none or it is not usable. */
     public static function queryToken(): ?string {
-        return RequestQuery::value(self::MF_TOKEN, RequestQuery::exact());
+        return self::usable(RequestQuery::value(self::MF_TOKEN, RequestQuery::exact()));
+    }
+
+    /**
+     * The token when it reads as a JWT that has not expired, else null: a made-up or stale `mfToken` (a shared preview
+     * link) is no token, so the page paints as the store does instead of an empty editor body. Not a check of the
+     * signature: the API still verifies every token it is sent. CLOCK_LEEWAY keeps a store server whose clock runs
+     * ahead of the API's from dropping a token the API still accepts.
+     */
+    private static function usable(?string $token): ?string {
+        return $token !== null && self::expiresAt($token) + self::CLOCK_LEEWAY > time() ? $token : null;
     }
 
     /**

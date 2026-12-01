@@ -25,7 +25,7 @@ use SDK\Services\Parameters\Groups\User\UserCustomTagsParametersGroup;
  * CATEGORY / PAGE / PRODUCT / ORDER / REGISTERED_USER tags, and widgets already read the PRODUCT
  * ones as `page.*.customTags`.
  *
- * Deliberately NOT gated on a logged-in account (unlike {@see DataWidgetRegistry}'s account widgets):
+ * Deliberately NOT gated on a logged-in account (unlike the account sources of {@see ServiceDataRegistry}):
  * the register form and anonymous checkout need the definitions precisely when there is no session.
  * Nor on the editor canvas: these are the store's tag DEFINITIONS, not shopper data, so the canvas shows the
  * store's real tags.

@@ -119,16 +119,22 @@ class PublishedChrome {
     }
 
     /**
-     * Returns the header/footer of the page itself, when the page is a MagicFront page that has its own (home, magic
-     * page). Null for the other pages (category, product…), whose controllerItem is not a Page.
+     * Returns the header/footer of the page itself, when the page is a MagicFront page that has its own: the
+     * controllerItem when it is a Page (home, magic page), else the special page of the route (category, product,
+     * checkout, account, basket, blog), whose controllerItem is the route's entity.
      *
      * @param array $controllerData
+     * @param string $routeType
      *
      * @return ChromeDocument|NULL
      */
-    public static function getPageChrome(array $controllerData): ?ChromeDocument {
+    public static function getPageChrome(array $controllerData, string $routeType): ?ChromeDocument {
         $page = $controllerData[Controller::CONTROLLER_ITEM] ?? null;
         if (!$page instanceof Page) {
+            $pId = SpecialPagePId::forRouteType($routeType);
+            $page = $pId === null ? null : PluginProperties::loadSpecialPage($pId);
+        }
+        if ($page === null) {
             return null;
         }
         return ChromeDocument::fromJson($page->getLanguage()?->getPageContent());

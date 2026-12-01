@@ -10,15 +10,17 @@ use FWK\Core\FilterInput\FilterInputHandler;
 use SDK\Core\Resources\Date;
 
 /**
- * The plugin's ONE reader of the request query string (#4285). Every value goes through an FWK {@see FilterInput}:
- * the one the FWK declares for that parameter ({@see \FWK\Core\FilterInput\FilterInputFactory}) when it has one, else
+ * The plugin's ONE reader of the request query string (#4285) and of the fields posted to it. Every value goes
+ * through an FWK {@see FilterInput}: the one the FWK declares for that parameter
+ * ({@see \FWK\Core\FilterInput\FilterInputFactory}) when it has one, else
  * one of the shapes below. A value the filter rejects reads as absent, so the caller keeps its default.
  *
  * Why: a hand-written or stale URL (`?orderBy=xxx`, `?sort=<script>`, `?brandsList[]=abc`, `?category[]=-5`) reached
  * the SDK raw, its validator threw when the batch was built (S130I00002) and the store answered 500. With the filter in
  * front, the buyer gets the normal page with that parameter ignored, as the FWK's own controllers do.
  *
- * `$_GET` is read here and nowhere else in the plugin: QueryReadersTest fails on any other read.
+ * `$_GET` and `$_POST` are read here and nowhere else in the plugin: QueryReadersTest fails on any other read. A form
+ * posted to the plugin's route is read the same way, field by field ({@see self::posted()}).
  *
  * Storefront only (FWK + SDK): the docker renderer does not load Core/Resources, so code under Core/Twig reaches this
  * class only behind a `class_exists(RenderMode::class)` guard.
@@ -26,6 +28,8 @@ use SDK\Core\Resources\Date;
  * @package Plugins\ComLogicommerceMagicfront\Core\Resources
  */
 final class RequestQuery {
+
+    private const POSTED_IDS = '/^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,3}$/';
 
     /** A positive integer, the SDK's rule for ids and pages ({@see \SDK\Core\Services\Parameters\Validators\ParametersValidator}). */
     public static function positiveInt(): FilterInput {
@@ -58,7 +62,10 @@ final class RequestQuery {
         ]);
     }
 
-    /** Free text, such as a search: the FWK filter strips its tags and trims it. */
+    /**
+     * Free text, such as a search: the FWK filter strips its tags, then decodes the entities left (`&lt;b&gt;` comes
+     * back as `<b>`) and trims it. Not an escape: quotes pass, and what is written back into a page is escaped there.
+     */
     public static function text(): FilterInput {
         return new FilterInput();
     }
@@ -92,6 +99,26 @@ final class RequestQuery {
     /** One value: null when absent, empty, sent as a list (`x[]=`) or rejected by $filter. */
     public static function value(string $name, FilterInput $filter): ?string {
         return self::filtered($_GET[$name] ?? null, $filter);
+    }
+
+    /**
+     * Several single values at once, each through its own filter ({@see self::value()}), for a list page that takes the
+     * FWK's whole set of filters (`FilterInputFactory`, a form's `getInputFilterParameters()`): name => value, only the
+     * ones the query carries and their filter accepts. It replaces `FilterInputHandler::getFilterFilterInputs()` over
+     * the query string, which takes the last item of a list (`x[]=`) where this reads none (#9737).
+     *
+     * @param array<string, FilterInput> $filters
+     * @return array<string, string>
+     */
+    public static function all(array $filters): array {
+        $out = [];
+        foreach ($filters as $name => $filter) {
+            $value = $filter instanceof FilterInput ? self::value((string) $name, $filter) : null;
+            if ($value !== null) {
+                $out[$name] = $value;
+            }
+        }
+        return $out;
     }
 
     /**
@@ -146,12 +173,58 @@ final class RequestQuery {
      * that rolls over but reads back (`2026-02-31` → 2026-03-03) is kept, as the FWK keeps it.
      */
     public static function date(string $name): ?\DateTime {
-        $value = self::value($name, self::exact());
+        return self::toDate(self::value($name, self::exact()));
+    }
+
+    /**
+     * The date $value says, as {@see date()} reads it: null when it is not one or the SDK would refuse it.
+     *
+     * @param string|NULL $value
+     *
+     * @return \DateTime|NULL
+     */
+    public static function toDate(?string $value): ?\DateTime {
         $date = $value === null ? null : Date::create($value)?->getDateTime();
         if ($date === null || Date::create($date->format(Date::DATETIME_FORMAT)) === null) {
             return null;
         }
         return $date;
+    }
+
+    /**
+     * The fields posted to the request, each through its filter in $filters (name → filter): the `data` object the
+     * store's own forms send (the FWK's `PARAMS_FROM_POST_DATA_OBJECT`), else the fields of a plain form, else a JSON
+     * body. A field $filters does not name is not read; one its filter rejects, or sent as a list, reads as absent.
+     *
+     * @param array<string, FilterInput> $filters
+     * @return array<string, string>
+     */
+    public static function posted(array $filters): array {
+        $fields = self::postedFields();
+        $kept = [];
+        foreach ($filters as $name => $filter) {
+            $value = self::filtered($fields[$name] ?? null, $filter);
+            if ($value !== null) {
+                $kept[$name] = $value;
+            }
+        }
+        return $kept;
+    }
+
+    /** The raw posted fields, in the first of the three shapes {@see self::posted()} reads that the request carries. */
+    private static function postedFields(): array {
+        $data = $_POST['data'] ?? null;
+        if (is_string($data)) {
+            $decoded = json_decode($data, true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+        if ($_POST !== []) {
+            return $_POST;
+        }
+        $decoded = json_decode((string) file_get_contents('php://input'), true);
+        return is_array($decoded) ? $decoded : [];
     }
 
     /**
@@ -173,6 +246,15 @@ final class RequestQuery {
         $data = is_string($raw) ? json_decode($raw, true) : null;
         $value = is_array($data) && array_key_exists($name, $data) ? $data[$name] : ($_POST[$name] ?? null);
         return self::filtered($value, $filter);
+    }
+
+    /**
+     * The ids a form posts in the text field $name: one, or up to four joined with commas (LC.Form joins the widget ids
+     * of a form that holds more than one); empty when it is absent or not such a list.
+     */
+    public static function postedIds(string $name): array {
+        $posted = self::postedValue($name, self::matching(self::POSTED_IDS));
+        return $posted === null ? [] : explode(',', $posted);
     }
 
     private static function filtered(mixed $raw, FilterInput $filter): ?string {

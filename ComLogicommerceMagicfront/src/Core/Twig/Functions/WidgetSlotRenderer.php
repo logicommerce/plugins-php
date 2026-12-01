@@ -13,7 +13,8 @@ use Twig\Environment;
  *  - renderSlotContainer(): bare/columns — sortable drop zone.
  *  - renderAsWidget(): parametric/fixed-slot — single widget block.
  *  - renderRepeated(): `mff_widget_slot_for()` — a LIST slot painted once per product (the composed
- *    product card of a listing). Card 0 is the editable one; cards i>0 are marked copies.
+ *    product card of a listing). Card 0 is the editable one; cards i>0 are marked copies. With `post`, the
+ *    same for a blog post (`mff_api.postSlotFor`, the composed post card of «Artículos»).
  *
  * @package Plugins\ComLogicommerceMagicfront\Core\Twig\Functions
  */
@@ -71,13 +72,27 @@ class WidgetSlotRenderer {
         return $occupants;
     }
 
+    /** The page fields a repeated card sets on its pieces: the product of a product card, the post of a post card. */
+    public const REPEAT_PRODUCT = 'product';
+
+    public const REPEAT_POST = 'post';
+
+    /**
+     * A record of the customer's account (an order, a return, a voucher, a points tranche, an address): `page.record` on
+     * the pieces of an account card (11-11-2026), one generic field so a new kind of record needs no new setter.
+     */
+    public const REPEAT_RECORD = 'record';
+
     /**
      * Paints the occupants of `slotId` with `page.product` = `$product` on every level of their subtree — the
      * same fan-out as `attachProductToPage` (docker) and `PageRelationResolver::attachProduct` (store) — so the
      * product-page primitives inside the card read THIS card's product. Array pages (docker) are copied; object
      * pages (store) are set and restored afterwards, since the tree is shared by every card.
+     *
+     * `$field` = {@see REPEAT_POST} does the same with `page.post` (E31, #5937): the post's pieces (title, data,
+     * image, excerpt, tags, read more) read THIS card's post, as they read the open post on the post page.
      */
-    public static function renderRepeated(Environment $env, array $context, string $slotId, mixed $product, int $index): string {
+    public static function renderRepeated(Environment $env, array $context, string $slotId, mixed $product, int $index, string $field = self::REPEAT_PRODUCT): string {
         $occupants = self::findSlotOccupants($context, $slotId);
         if (empty($occupants)) {
             return $index === 0 ? self::renderChildren($env, $context, []) : '';
@@ -88,37 +103,40 @@ class WidgetSlotRenderer {
         try {
             $pages = [];
             foreach ($occupants as $occupant) {
-                $pages[] = self::withProduct($occupant, $product, $restore);
+                $pages[] = self::withValue($occupant, $field, $product, $restore);
             }
             return self::renderViaMacro($env, $context, $pages);
         } finally {
-            foreach ($restore as [$object, $previousProduct]) {
-                $object->setProduct($previousProduct);
+            $setter = 'set' . ucfirst($field);
+            foreach ($restore as [$object, $previousValue]) {
+                $object->$setter($previousValue);
             }
             self::$repeatIndex = $previous;
         }
     }
 
-    private static function withProduct(mixed $page, mixed $product, array &$restore): mixed {
+    private static function withValue(mixed $page, string $field, mixed $value, array &$restore): mixed {
         if (is_array($page)) {
-            $page['product'] = $product;
+            $page[$field] = $value;
             if (is_array($page['subpages'] ?? null)) {
                 foreach ($page['subpages'] as $i => $sub) {
-                    $page['subpages'][$i] = self::withProduct($sub, $product, $restore);
+                    $page['subpages'][$i] = self::withValue($sub, $field, $value, $restore);
                 }
             }
             return $page;
         }
-        if (is_object($page) && method_exists($page, 'setProduct')) {
-            if (is_array($product)) {
-                $product = new Product($product);
+        $setter = 'set' . ucfirst($field);
+        $getter = 'get' . ucfirst($field);
+        if (is_object($page) && method_exists($page, $setter)) {
+            if ($field === 'product' && is_array($value)) {
+                $value = new Product($value);
             }
-            $restore[] = [$page, method_exists($page, 'getProduct') ? $page->getProduct() : null];
-            $page->setProduct($product);
+            $restore[] = [$page, method_exists($page, $getter) ? $page->$getter() : null];
+            $page->$setter($value);
             $subpages = self::field($page, 'subpages');
             if (is_array($subpages)) {
                 foreach ($subpages as $sub) {
-                    self::withProduct($sub, $product, $restore);
+                    self::withValue($sub, $field, $value, $restore);
                 }
             }
         }
