@@ -35,6 +35,9 @@ class MagicfrontTwigFunctions {
 
     private const EDITOR_NOTE_DEFAULT_LANGUAGE = 'en';
 
+    /** The function that hands a template the store's categories. */
+    private const GET_CATEGORIES = 'mff_getCategories';
+
     /** Whether this request painted the category dropdown panel ({@see setCategoryDropdownOn()}). */
     private static bool $categoryDropdownOn = false;
 
@@ -352,9 +355,25 @@ class MagicfrontTwigFunctions {
      *  (docker preview / no catalog) → the widget renders its empty-state placeholder. */
     private static function mffGetCategories(ContextBuilder $ctx): TwigFunction {
         return new TwigFunction(
-            'mff_getCategories',
+            self::GET_CATEGORIES,
             static fn(): array => $ctx->categories,
         );
+    }
+
+    /**
+     * Whether any of these templates paints the store's categories ({@see self::mffGetCategories}): the category menu,
+     * the pieces of its dropdown, the mobile menu, a featured slider's «Ver todo». A widget painted alone builds them
+     * only then ({@see \Plugins\ComLogicommerceMagicfront\Core\Controllers\Traits\WidgetTwigRenderingTrait}).
+     *
+     * @param array<string, string> $templates twig code by template key
+     */
+    public static function readsCategories(array $templates): bool {
+        foreach ($templates as $code) {
+            if (preg_match('/\b' . self::GET_CATEGORIES . '\s*\(/', $code) === 1) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** `mff_getLanguages()` → ContextBuilder's `languages` array. Empty when unresolvable. */

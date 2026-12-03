@@ -85,8 +85,9 @@ class ContextBuilder {
     /**
      * fwk storefront entry. Session must already be initialised.
      *
-     * `$withNav` builds the header category tree ({@see self::buildCategoriesFromArea}, an AREA
-     * service call); a content-only partial render skips it (the nav is chrome, not rendered).
+     * `$withNav` builds the header category tree ({@see self::navCategories}: the sample store's in the
+     * editor, else an AREA service call); a widget painted alone builds it only when one of its templates
+     * paints it ({@see \Plugins\ComLogicommerceMagicfront\Core\Twig\Functions\MagicfrontTwigFunctions::readsCategories}).
      *
      * `$canvasMode` overrides the sniffed value for entry points that KNOW they serve the canvas.
      * {@see RenderMode::isCanvasMode} needs `Sec-Fetch-Dest: iframe`, which an XHR never sends, so

@@ -12,6 +12,7 @@ use FWK\Twig\TwigLoader;
 use Plugins\ComLogicommerceMagicfront\Controllers\Resources\Internal\PluginRoute\ComLogicommerceMagicfrontController;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetTypeCollector;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\ContextBuilder;
+use Plugins\ComLogicommerceMagicfront\Core\Twig\Functions\MagicfrontTwigFunctions;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\PluginTwigBootstrap;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\WidgetTemplateRenderer;
 use Plugins\ComLogicommerceMagicfront\Dtos\Widgets\WidgetTemplate;
@@ -92,9 +93,11 @@ trait WidgetTwigRenderingTrait {
             $twigEnv->getLoader()->addPath($twigCoreTemplatesPath);
         }
 
-        /* withNav:false - a single-widget render never paints the header category menu, and the nav
-           tree costs an AREA service call per request. */
-        PluginTwigBootstrap::apply($twigEnv, ContextBuilder::fromSession(withNav: false, canvasMode: $this->rendersCanvas()));
+        /* The store's categories cost a call (the sample store's in the editor, the AREA tree in the shop), so a widget
+           painted alone gets them only when one of its templates paints them. Without them the header's category menu,
+           repainted alone after each change in the header editor, came back with no category: blank (19-11-2026). */
+        $withNav = MagicfrontTwigFunctions::readsCategories($widgetTemplateList);
+        PluginTwigBootstrap::apply($twigEnv, ContextBuilder::fromSession(withNav: $withNav, canvasMode: $this->rendersCanvas()));
 
         $defaultData = $controller->getDefaultDataForWidgetRender();
         foreach ($defaultData as $key => $value) {
