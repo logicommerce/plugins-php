@@ -21,7 +21,8 @@ use SDK\Core\Dtos\ElementCollection;
  * The MagicFront forms are composed of widgets, and the widgets decide which fields they show and which they require,
  * not the store's theme. So the submit of each form merges into the Tc what MagicfrontTc says for its route, read from
  * the published widget of that form (FormWidgetFields). The server picks the form; the posted widget id only says
- * which one when the page has several. Otherwise, and in the rest of the Tc, the theme decides.
+ * which one when the page has several. The contact form, which can sit on any page, is the published widget its submit
+ * names (getPostedFormTc()). Otherwise, and in the rest of the Tc, the theme decides.
  * While mff_CHECKOUT is published every checkout route runs as the commerce's one step checkout does. The captcha of
  * each form is the widget's that sent it (CaptchaRule, MagicfrontTc::getCaptchaTc()).
  *
@@ -40,7 +41,7 @@ class TcModifier implements PluginTcModifier {
      * @return array
      */
     public function modify(array $configurationData, string $routeType): array {
-        $tc = self::getServedTc($routeType);
+        $tc = self::getServedTc($routeType) ?: self::getPostedFormTc($routeType);
         if ($tc !== []) {
             $configurationData = array_replace_recursive($configurationData, $tc);
         }
@@ -69,6 +70,23 @@ class TcModifier implements PluginTcModifier {
         }
         $captcha = CaptchaRule::getPostedWidgetAsks($families);
         return $captcha === null ? [] : MagicfrontTc::getCaptchaTc($routeType, $captcha);
+    }
+
+    /**
+     * Returns the Tc of the form of the given route that can sit on any page (the contact form), read from the published
+     * widget the submit names; empty when the route has no such form or no MagicFront widget sent it
+     *
+     * @param string $routeType
+     *
+     * @return array
+     */
+    private static function getPostedFormTc(string $routeType): array {
+        $families = MagicfrontTc::getPostedFormFamilies($routeType);
+        if ($families === []) {
+            return [];
+        }
+        $form = PostedWidget::find(RequestQuery::postedIds(MagicfrontTc::FORM_WIDGET_FIELD), $families);
+        return $form === null ? [] : MagicfrontTc::getRouteTc($routeType, ContactFormFields::getFields($form));
     }
 
     /**

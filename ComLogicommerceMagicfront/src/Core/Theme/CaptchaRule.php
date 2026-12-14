@@ -7,7 +7,6 @@ namespace Plugins\ComLogicommerceMagicfront\Core\Theme;
 use FWK\Enums\RouteType;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\RequestQuery;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetLocator;
-use Plugins\ComLogicommerceMagicfront\Core\Services\RouteResolver;
 use Plugins\ComLogicommerceMagicfront\Core\Services\WidgetToPageTransformer;
 use Plugins\ComLogicommerceMagicfront\Core\Twig\PublishedChrome;
 use Plugins\ComLogicommerceMagicfront\Dtos\Catalog\Page\Page as PluginPage;
@@ -35,7 +34,7 @@ abstract class CaptchaRule {
 
     public const WIDGET_FIELD = 'mffCaptchaWidget';
 
-    public const PAGE_FIELD = 'mffCaptchaPage';
+    public const PAGE_FIELD = PostedWidget::PAGE_FIELD;
 
     private const OFF = [false, 'false', 0, '0', ''];
 
@@ -52,7 +51,7 @@ abstract class CaptchaRule {
         if ($widgetIds === []) {
             return self::anyShownFormAsks($families) ? true : null;
         }
-        return self::isOn(self::getPublishedWidget($widgetIds, $families)?->getModuleSettings() ?? []);
+        return self::isOn(PostedWidget::find($widgetIds, $families)?->getModuleSettings() ?? []);
     }
 
     /**
@@ -158,31 +157,4 @@ abstract class CaptchaRule {
         }
         return !in_array($settings[WidgetSetting::CAPTCHA], self::OFF, true);
     }
-
-    /**
-     * Returns the first of the given widgets, of one of the given families, found published: on the page the form was
-     * painted on, else in the published header, footer and panels
-     *
-     * @param string[] $widgetIds
-     * @param string[] $families
-     *
-     * @return PluginPage|NULL
-     */
-    private static function getPublishedWidget(array $widgetIds, array $families): ?PluginPage {
-        $pagePId = RequestQuery::postedValue(self::PAGE_FIELD, RequestQuery::matching('/^[A-Za-z0-9_.-]{1,128}$/')) ?? RouteResolver::refererPagePId();
-        $widget = $pagePId === '' ? null : WidgetLocator::findShown(PluginProperties::loadPageDocument($pagePId)?->toPages(), $widgetIds, $families);
-        if ($widget !== null) {
-            return $widget;
-        }
-        $chrome = new PublishedChrome(null);
-        foreach (ChromeKind::cases() as $kind) {
-            $document = $chrome->getDocument($kind);
-            $widget = $document === null ? null : WidgetLocator::findShown(WidgetToPageTransformer::transform($document->widgetsFor($kind)), $widgetIds, $families);
-            if ($widget !== null) {
-                return $widget;
-            }
-        }
-        return null;
-    }
-
 }

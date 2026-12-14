@@ -7,7 +7,9 @@ namespace Plugins\ComLogicommerceMagicfront\Core\Theme;
 use FWK\Core\Theme\Dtos\Configuration;
 use FWK\Core\Theme\Dtos\FormAccount;
 use FWK\Core\Theme\Dtos\FormAccountFields;
+use FWK\Core\Theme\Dtos\FormContact;
 use FWK\Core\Theme\Dtos\FormField;
+use FWK\Core\Theme\Dtos\FormFieldsContact;
 use FWK\Core\Theme\Dtos\FormFieldsSetUser;
 use FWK\Core\Theme\Dtos\FormMaster;
 use FWK\Core\Theme\Dtos\FormRegisteredUser;
@@ -22,6 +24,7 @@ use FWK\Enums\RouteType;
 use FWK\Enums\RouteTypes\InternalAccount;
 use FWK\Enums\RouteTypes\InternalBlog;
 use FWK\Enums\RouteTypes\InternalCheckout;
+use FWK\Enums\RouteTypes\InternalPage;
 use FWK\Enums\RouteTypes\InternalProduct;
 use FWK\Enums\RouteTypes\InternalUser;
 use Plugins\ComLogicommerceMagicfront\Enums\WidgetFamily;
@@ -36,7 +39,10 @@ use SDK\Enums\UserType;
  * The address book modal the widget paints itself, which the page cannot tell, takes every address field. The fields
  * no MagicFront form posts (vies, re, godfatherCode…) are listed too, so they are left out. On the submit of a form
  * LogiCommerce protects with its captcha, `forms.useCaptcha.<form>` is what the widget that sent it says, when it is
- * of a family that submits that form (CAPTCHA_FAMILIES_BY_ROUTE: form => families; CaptchaRule).
+ * of a family that submits that form (CAPTCHA_FAMILIES_BY_ROUTE: form => families; CaptchaRule). A form that can sit
+ * on any page (the contact form, POSTED_FORM_FAMILIES) is the published widget the submit names (PostedWidget), and its
+ * route takes the fields of its pieces (ContactFormFields): the theme drops the data it does not include, and empties
+ * (drops) a required one that arrives empty; the widget's own fields refuse an empty required one in the browser.
  *
  * @see MagicfrontTc::getRouteTc()
  * @see MagicfrontTc::getCaptchaTc()
@@ -106,6 +112,34 @@ abstract class MagicfrontTc {
         FormFieldsSetUser::VIES
     ];
 
+    /**
+     * The names the contact form always takes, not required unless a piece asks for them: LogiCommerce writes the name of its
+     * contact email as firstName + ' ' + lastName, and a name that does not arrive is null there («Ana null»). The
+     * contactForm widget posts the ones it has no piece for empty, which only a field the Tc includes lets through.
+     */
+    public const CONTACT_NAMES = [FormFieldsContact::FIRST_NAME => false, FormFieldsContact::LAST_NAME => false];
+
+    /** The data LogiCommerce's contact form takes (FWK FormFieldsContact, but its separators). */
+    public const CONTACT_FIELDS = [
+        FormFieldsContact::ADDRESS,
+        FormFieldsContact::ADDRESS_ADDITIONAL_INFORMATION,
+        FormFieldsContact::CITY,
+        FormFieldsContact::COMMENT,
+        FormFieldsContact::COMPANY,
+        FormFieldsContact::EMAIL,
+        FormFieldsContact::FAX,
+        FormFieldsContact::FIRST_NAME,
+        FormFieldsContact::LAST_NAME,
+        FormFieldsContact::MOBILE,
+        FormFieldsContact::MOTIVE_ID,
+        FormFieldsContact::NIF,
+        FormFieldsContact::NUMBER,
+        FormFieldsContact::PHONE,
+        FormFieldsContact::POSTAL_CODE,
+        FormFieldsContact::STATE,
+        FormFieldsContact::VAT
+    ];
+
     private const UNPOSTED_ADDRESS_FIELDS = [
         FormFieldsSetUser::RE,
         FormFieldsSetUser::VIES
@@ -157,6 +191,7 @@ abstract class MagicfrontTc {
         InternalUser::DELETE_SHOPPING_LIST_ROWS => [FormUseCaptcha::DELETE_SHOPPING_LIST_ROWS => [WidgetFamily::PRODUCT_WISHLIST, WidgetFamily::SHOPPING_LIST]],
         InternalProduct::ADD_COMMENT => [FormUseCaptcha::COMMENT => [WidgetFamily::PRODUCT_COMMENTS]],
         InternalProduct::SET_CONTACT => [FormUseCaptcha::PRODUCT_CONTACT => [WidgetFamily::PRODUCT_INQUIRY]],
+        InternalPage::SEND_CONTACT => [FormUseCaptcha::CONTACT => [WidgetFamily::CONTACT_FORM]],
         InternalProduct::SET_RECOMMEND => [FormUseCaptcha::RECOMMEND => [WidgetFamily::PRODUCT_RECOMMEND]],
         InternalProduct::SUBSCRIBE_STOCK => [FormUseCaptcha::STOCK_ALERT => [WidgetFamily::PRODUCT_NOTIFY_ME, WidgetFamily::PRODUCT_STOCK_ALERT]],
         InternalBlog::ADD_COMMENT => [FormUseCaptcha::COMMENT => [WidgetFamily::POST_COMMENTS]],
@@ -164,6 +199,11 @@ abstract class MagicfrontTc {
         InternalAccount::UPDATE_REGISTERED_USER => [FormUseCaptcha::SET_REGISTERED_USER => [WidgetFamily::REGISTERED_USER_PROFILE]],
         InternalAccount::CREATE_ACCOUNT_REGISTERED_USER => [FormUseCaptcha::ACCOUNT_REGISTERED_USER_CREATE => [WidgetFamily::COMPANY_EMPLOYEES]],
         InternalAccount::MOVE_ACCOUNT_REGISTERED_USER => [FormUseCaptcha::ACCOUNT_REGISTERED_USER_MOVE => [WidgetFamily::COMPANY_EMPLOYEES]]
+    ];
+
+    /** The forms that can sit on any page: the route takes the fields of the published widget the submit names. */
+    private const POSTED_FORM_FAMILIES = [
+        InternalPage::SEND_CONTACT => [WidgetFamily::CONTACT_FORM]
     ];
 
     private const ROUTE_PAGES = [
@@ -197,6 +237,9 @@ abstract class MagicfrontTc {
         }
         if ($routeType === InternalAccount::UPDATE_REGISTERED_USER) {
             return self::getRegisteredUserTc($fields[FormWidgetFields::REGISTERED_USER][FormWidgetFields::NO_USER_TYPE] ?? []);
+        }
+        if ($routeType === InternalPage::SEND_CONTACT) {
+            return [Configuration::FORMS => [Forms::CONTACT => [FormContact::FIELDS => self::getFieldsTc(self::CONTACT_FIELDS, $fields + self::CONTACT_NAMES)]]];
         }
         return [];
     }
@@ -255,6 +298,27 @@ abstract class MagicfrontTc {
      */
     public static function getCaptchaRoutes(): array {
         return array_keys(self::CAPTCHA_FAMILIES_BY_ROUTE);
+    }
+
+    /**
+     * Returns the widget families of the form of the given internal route that can sit on any page, empty when the route
+     * has none: the published widget the submit names is that form (PostedWidget)
+     *
+     * @param string $routeType
+     *
+     * @return string[]
+     */
+    public static function getPostedFormFamilies(string $routeType): array {
+        return self::POSTED_FORM_FAMILIES[$routeType] ?? [];
+    }
+
+    /**
+     * Returns the internal routes of the forms that can sit on any page
+     *
+     * @return string[]
+     */
+    public static function getPostedFormRoutes(): array {
+        return array_keys(self::POSTED_FORM_FAMILIES);
     }
 
     /**

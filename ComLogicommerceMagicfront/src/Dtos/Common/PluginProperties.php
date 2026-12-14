@@ -151,7 +151,8 @@ class PluginProperties extends CorePluginProperties {
      * when a MagicFront widget sent it and its page is served ({@see self::isServed()}), and the one step checkout
      * only applies while mff_CHECKOUT is published. Plus the submits of every form LogiCommerce protects with its
      * captcha, where the MagicFront widget that sent the form decides it ({@see MagicfrontTc::getCaptchaRoutes()}):
-     * those forms can sit on any page, so always.
+     * those forms can sit on any page, so always; and so the submit of a form that can sit on any page, whose fields
+     * are the widget's ({@see MagicfrontTc::getPostedFormRoutes()}).
      *
      * @return string[]
      */
@@ -160,7 +161,8 @@ class PluginProperties extends CorePluginProperties {
         return array_values(array_unique(array_merge(
             in_array(RouteType::CHECKOUT, $routes, true) ? [InternalCheckout::ADD_CUSTOMER, InternalCheckout::OSC_RECALCULATE, InternalCheckout::NEXT_STEP, InternalUser::ADD_USER, InternalUser::SET_ADDRESS_BOOK, ...CheckoutRoute::oneStepRoutes()] : [],
             in_array(RouteType::ACCOUNT, $routes, true) ? [InternalUser::ADD_USER, InternalUser::SET_ADDRESS_BOOK, InternalAccount::UPDATE_ACCOUNT, InternalAccount::UPDATE_REGISTERED_USER] : [],
-            MagicfrontTc::getCaptchaRoutes()
+            MagicfrontTc::getCaptchaRoutes(),
+            MagicfrontTc::getPostedFormRoutes()
         )));
     }
 

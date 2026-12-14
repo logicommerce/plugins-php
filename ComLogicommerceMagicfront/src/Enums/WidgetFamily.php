@@ -57,6 +57,10 @@ abstract class WidgetFamily extends Enum {
 
     public const COMPANY_EMPLOYEES = 'companyEmployees';
 
+    public const CONTACT_FORM = 'contactForm';
+
+    public const CONTACT_FORM_FIELD = 'contactFormField';
+
     public const DELETE_ACCOUNT = 'deleteAccount';
 
     public const LOCATION = 'location';
