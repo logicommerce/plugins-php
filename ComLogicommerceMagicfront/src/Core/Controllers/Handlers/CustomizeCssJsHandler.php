@@ -6,10 +6,10 @@ namespace Plugins\ComLogicommerceMagicfront\Core\Controllers\Handlers;
 
 use FWK\Core\Resources\Language;
 use FWK\Core\Resources\Response;
-use FWK\Enums\Parameters;
 use Plugins\ComLogicommerceMagicfront\Controllers\Resources\Internal\PluginRoute\ComLogicommerceMagicfrontController;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Traits\CssGeneratorTrait;
 use Plugins\ComLogicommerceMagicfront\Core\Controllers\Traits\JsGeneratorTrait;
+use Plugins\ComLogicommerceMagicfront\Core\Resources\MagicfrontUtils;
 use Plugins\ComLogicommerceMagicfront\Core\Resources\WidgetTypeCollector;
 use Plugins\ComLogicommerceMagicfront\Enums\FunctionType;
 use Plugins\ComLogicommerceMagicfront\Enums\PreviewPageParam;
@@ -55,8 +55,9 @@ class CustomizeCssJsHandler extends AbstractCustomizeHandler {
 
         // #4353: `mfPage` first, the old `page` while editors still send it — the same page the canvas painted.
         $pageId   = PreviewPageParam::fromRequest($controller);
-        $language = $controller->getRequestParamValue(Parameters::LANGUAGE, false)
-            ?? Language::getInstance()->getLanguage();
+        // The language the canvas paints (`mff_lang`), as the page itself: the store's default one may be another, and one
+        // the editor's session does not know gets a 400 and leaves the canvas without styles.
+        $language = MagicfrontUtils::contentLanguage(Language::getInstance()->getLanguage());
 
         if (empty($pageId) || !$this->isValidPageId($pageId)) {
             return json_encode($this->emptyData());
