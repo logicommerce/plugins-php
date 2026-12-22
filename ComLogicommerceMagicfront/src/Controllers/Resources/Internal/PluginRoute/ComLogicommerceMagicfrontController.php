@@ -197,7 +197,7 @@ class ComLogicommerceMagicfrontController extends BaseJsonController {
             Response::addHeader('Content-Type: ' . $contentType);
         }
 
-        Response::output($handler->getRawResponseContent($this) ?? '');
+        $this->response($handler->getRawResponseContent($this) ?? '');
     }
 
     private function streamErrorResponse(\Throwable $e): void {
